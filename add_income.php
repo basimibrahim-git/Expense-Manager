@@ -5,9 +5,14 @@ use App\Core\Bootstrap;
 use App\Helpers\SecurityHelper;
 use App\Helpers\Layout;
 use App\Helpers\Html;
+use App\Helpers\Flash;
 use App\Helpers\Categories;
 
 Bootstrap::init();
+
+if (($_SESSION['permission'] ?? 'edit') === 'read_only') {
+    Flash::redirect('income.php', 'error', 'You have read-only access, so you cannot add income.');
+}
 
 $pre_month = filter_input(INPUT_GET, 'month', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 12]]) ?: null;
 $pre_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options' => ['min_range' => 2000, 'max_range' => 2100]]) ?: null;
@@ -53,7 +58,7 @@ Layout::sidebar();
                             <option value="INR">INR</option>
                         </select>
                         <input type="number" name="amount" id="incomeAmount" class="form-control form-control-lg"
-                            step="0.01" placeholder="0.00"
+                            step="0.01" inputmode="decimal" placeholder="0.00"
                             value="<?php echo htmlspecialchars($_GET['amount'] ?? ''); ?>" required autofocus>
                     </div>
                 </div>
@@ -79,7 +84,7 @@ Layout::sidebar();
                     </select>
                 </div>
 
-                <div class="row align-items-center mb-3 p-3 bg-light rounded mx-1">
+                <div class="row align-items-center mb-3 p-3 bg-body-tertiary rounded mx-1">
                     <div class="col-8">
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" name="is_recurring" id="isRecurring"
@@ -91,8 +96,9 @@ Layout::sidebar();
                         </div>
                     </div>
                     <div class="col-4" id="recurrenceDiv" style="display:none;">
-                        <input type="number" name="recurrence_day" id="recurrenceDay" class="form-control"
-                            placeholder="Day (1-31)" min="1" max="31" aria-label="Recurrence Day">
+                        <label class="small text-muted" for="recurrenceDay">Pay Day</label>
+                        <input type="number" name="recurrence_day" id="recurrenceDay" class="form-control form-control-sm"
+                            placeholder="e.g. 28" min="1" max="31" inputmode="numeric">
                     </div>
                 </div>
 
@@ -133,7 +139,7 @@ Layout::sidebar();
                         }
                     </script>
                 <?php else: ?>
-                    <div class="mb-3 p-3 bg-light rounded border text-center">
+                    <div class="mb-3 p-3 bg-body-tertiary rounded border text-center">
                         <p class="small text-muted mb-2">No managed bank accounts found.</p>
                         <a href="add_bank.php" class="btn btn-sm btn-outline-primary">
                             <i class="fa-solid fa-plus me-1"></i> Add a Bank Account

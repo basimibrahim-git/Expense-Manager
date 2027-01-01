@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/autoload.php';
 use App\Core\Bootstrap;
+use App\Helpers\AuditHelper;
 use App\Helpers\Html;
 use App\Helpers\Layout;
 use App\Helpers\SecurityHelper;
@@ -57,6 +58,9 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         $error = "Too many attempts. Please slow down and try again shortly.";
     } elseif (empty($name) || !$email || empty($family_name) || $password === '') {
         $error = "Please fill in all fields correctly.";
+    } elseif (!mb_check_encoding($name . $family_name, 'UTF-8') || mb_strlen($name) > 100 || mb_strlen($family_name) > 100) {
+        // Checked before the email lookup: a failing INSERT would reveal that the email is not registered
+        $error = "Names can have up to 100 characters.";
     } else {
         // Server-side password strength validation
         $error = SecurityHelper::validatePassword($password) ?? '';
@@ -94,6 +98,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                 $stmt->execute([$new_user_id]);
 
                 $pdo->commit();
+                AuditHelper::logFor($pdo, (int) $new_user_id, (int) $tenant_id, 'signup', "New family account: $email from $ip");
                 $success = $genericSuccess;
             }
         } catch (Exception $e) {
@@ -150,7 +155,7 @@ Layout::authHeader('Sign Up');
                         <input type="text" class="form-control" id="familyInput" name="family_name"
                             placeholder="The Does" required maxlength="100"
                             value="<?php echo Html::e($error ? ($_POST['family_name'] ?? '') : ''); ?>">
-                        <label for="familyInput">Family Name (e.g., The Ibrahim Family)</label>
+                        <label for="familyInput">Family Name (e.g., The Smith Family)</label>
                     </div>
 
                     <div class="mb-4">

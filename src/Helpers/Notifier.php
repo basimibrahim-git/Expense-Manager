@@ -5,7 +5,8 @@ namespace App\Helpers;
 use PDO;
 
 /**
- * Email notifications for a family (tenant), sent at most once per (kind, ref_key).
+ * Email notifications for a family (tenant), sent at most once per (kind, ref_key), plus a short
+ * push notification on the members' devices when that is set up (PushHelper).
  *
  * Used by the cron jobs in cron/jobs/: budget alerts, card due dates, Zakath reminders…
  *   Notifier::sendOnce($pdo, $tenantId, 'budget_80', "2026-10:Food", $subject, Notifier::wrap($title, $body));
@@ -14,7 +15,7 @@ use PDO;
 class Notifier
 {
     /**
-     * Email addresses of the tenant's members who have notifications enabled.
+     * Email addresses of the tenant's active members who have notifications enabled.
      *
      * @return string[]
      */
@@ -27,7 +28,8 @@ class Notifier
               WHERE u.tenant_id = ?
                 AND u.role IN ('family_admin', 'user')
                 AND COALESCE(p.notifications_enabled, 1) = 1
-                AND u.email <> ''"
+                AND u.email <> ''
+                AND " . UserStatus::activeSql($pdo, 'u')
         );
         $stmt->execute([$tenantId]);
         return array_values(array_filter(
@@ -40,6 +42,10 @@ class Notifier
      * Send unless this (kind, ref_key) was already sent for the tenant.
      * Returns true when an email went out.
      *
+     * The subject is also pushed to the same members' devices, whether or not the email worked.
+     * The push has its own "once" log entry that is kept when the email fails, so the daily email
+     * retry does not push again (see PushHelper::alertOnce).
+     *
      * @param string[]|null $to Override recipients (default: the tenant's members)
      */
     public static function sendOnce(PDO $pdo, int $tenantId, string $kind, string $refKey, string $subject, string $html, ?array $to = null): bool
@@ -51,14 +57,15 @@ class Notifier
             return false;
         }
 
-        $to = $to ?? self::recipients($pdo, $tenantId);
-        if (empty($to) || !MailHelper::send($to, $subject, $html)) {
+        $emails = $to ?? self::recipients($pdo, $tenantId);
+        $sent = !empty($emails) && MailHelper::send($emails, $subject, $html);
+        if (!$sent) {
             // Release the claim so the next run retries.
             $pdo->prepare("DELETE FROM notification_log WHERE tenant_id = ? AND kind = ? AND ref_key = ?")
                 ->execute([$tenantId, $kind, $refKey]);
-            return false;
         }
-        return true;
+        PushHelper::alertOnce($pdo, $tenantId, $kind, $refKey, $subject, $to); // never throws
+        return $sent;
     }
 
     /**

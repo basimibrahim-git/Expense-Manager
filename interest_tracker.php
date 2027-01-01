@@ -53,6 +53,9 @@ unset($row);
 // The one "interest due" figure, the same as the dashboard and Net Worth (negative = credit)
 $global_net_pending = DashboardStats::interestBalance($pdo, (int) $_SESSION['tenant_id']);
 
+// Chart: the last 12 months, whatever year is selected
+$interest_chart = DashboardStats::interestByMonth($pdo, (int) $_SESSION['tenant_id'], date('Y-m-d'));
+
 $months = [
     1 => 'January',
     2 => 'February',
@@ -156,14 +159,14 @@ $current_year = date('Y');
         <?php
         $total = $monthly_totals[$num] ?? 0;
         $is_current = ($year == $current_year && $num == $current_month);
-        $has_data = $total != 0;
+        $has_data = isset($monthly_totals[$num]); // entries that add up to 0 = settled
         ?>
         <div class="col-6 col-md-4 col-lg-3">
             <a href="monthly_interest.php?month=<?php echo $num; ?>&year=<?php echo $year; ?>" class="text-decoration-none d-block h-100">
                 <?php if ($is_current): ?>
                     <!-- Current Month (Accent Gradient) -->
                     <div class="card border-0 h-100 shadow-md hover-lift transition-all" 
-                         style="background: linear-gradient(135deg, #06b6d4, #0891b2); border-radius: 16px;">
+                         style="background: linear-gradient(135deg, #155e75, #0e7490); border-radius: 16px;">
                         <div class="card-body p-4 d-flex flex-column justify-content-between text-center min-h-140">
                             <div>
                                 <h5 class="fw-bold mb-1 text-white">
@@ -185,6 +188,9 @@ $current_year = date('Y');
                                         <span class="blur-sensitive"><?php echo number_format(abs($total), 2); ?></span>
                                     </h4>
                                     <small class="text-white text-opacity-75">Credit</small>
+                                <?php elseif ($has_data): ?>
+                                    <h4 class="fw-bold mb-0 text-white"><i class="fa-solid fa-check-circle"></i> Paid</h4>
+                                    <small class="text-white text-opacity-75">Settled</small>
                                 <?php else: ?>
                                     <div class="text-white text-opacity-75 small py-1">- No Entry -</div>
                                 <?php endif; ?>
@@ -229,6 +235,15 @@ $current_year = date('Y');
             </a>
         </div>
     <?php endforeach; ?>
+</div>
+
+<!-- Interest received and paid -->
+<div class="glass-panel p-4 mt-4">
+    <h5 class="fw-bold mb-1">Interest received and paid</h5>
+    <p class="text-muted small mb-3">Last 12 months, in AED</p>
+    <div style="position: relative; height: 300px;">
+        <canvas id="interestChart" role="img" aria-label="Columns with interest received and charity payments for each of the last 12 months"></canvas>
+    </div>
 </div>
 
 <!-- Record Payment Modal -->
@@ -327,5 +342,53 @@ $current_year = date('Y');
         </div>
     </div>
 </div>
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js" nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>" integrity="sha384-jb8JQMbMoBUzgWatfe6COACi2ljcDdZQ2OxczGA3bGNeWe+6DChMTBJemed7ZnvJ" crossorigin="anonymous"></script>
+<script nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>">
+(function () {
+    if (typeof Chart === 'undefined') return;
+    const rows = <?php echo Html::json(array_map(fn($m) => [date('M Y', strtotime($m['start'])), $m['accrued'], $m['paid']], $interest_chart)); ?>;
+    const hidden = () => document.body.classList.contains('privacy-mode');
+    // Theme colours are read when the chart draws, so they follow the light/dark switch
+    const isDark = () => document.documentElement.getAttribute('data-bs-theme') === 'dark' || document.body.classList.contains('theme-night');
+    const text = () => isDark() ? '#9da7b3' : '#4b5563';
+    const chart = new Chart(document.getElementById('interestChart'), {
+        type: 'bar',
+        data: {
+            labels: rows.map(r => r[0]),
+            datasets: [
+                { label: 'Interest received', data: rows.map(r => r[1]), backgroundColor: '#ef4444', borderRadius: 4, maxBarThickness: 20 },
+                { label: 'Paid to charity', data: rows.map(r => r[2]), backgroundColor: '#10b981', borderRadius: 4, maxBarThickness: 20 }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: { mode: 'index', intersect: false },
+            plugins: {
+                legend: { position: 'top', labels: { color: text } },
+                tooltip: {
+                    callbacks: {
+                        label: c => c.dataset.label + ': ' + (hidden() ? '•••' : 'AED ' + c.parsed.y.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+                    }
+                }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    border: { display: false },
+                    grid: { color: () => isDark() ? '#30363d' : '#e5e7eb' },
+                    ticks: { color: text, callback: v => hidden() ? '•••' : v.toLocaleString('en-US') }
+                },
+                x: { grid: { display: false }, ticks: { color: text, maxRotation: 0, autoSkip: true, maxTicksLimit: 6 } }
+            }
+        }
+    });
+    const redraw = new MutationObserver(() => chart.update('none'));
+    redraw.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    redraw.observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
+})();
+</script>
 
 <?php Layout::footer(); ?>

@@ -63,9 +63,9 @@ class CardCycleHelper
      *   cashback_recorded       float    Σ expenses.cashback_earned in the current cycle
      *   status                  string   'overdue' | 'due_soon' | 'paid' | 'ok'
      *
-     * outstanding_estimate = all spend ever recorded on the card − all payments dated up to today,
-     * floored at 0 (future-dated payments are not counted yet, as on my_cards.php). There is no opening-balance field, so this assumes the card was at zero when the
-     * family started tracking it. A payment that cleared a balance from before tracking started would
+     * outstanding_estimate = all spend − all payments, both dated up to today, floored at 0
+     * (future-dated entries are not counted yet, as on my_cards.php and the dashboard). There is no
+     * opening-balance field, so this assumes the card was at zero when the family started tracking it. A payment that cleared a balance from before tracking started would
      * push the figure below zero, which is why it is floored; spend never entered in the app makes it
      * an underestimate. It is a planning number, not the bank's figure.
      *
@@ -98,7 +98,7 @@ class CardCycleHelper
                     SUM(CASE WHEN expense_date > ? AND expense_date <= ? THEN amount ELSE 0 END)          AS cur_spend,
                     SUM(CASE WHEN expense_date > ? AND expense_date <= ? THEN cashback_earned ELSE 0 END) AS cur_cashback,
                     SUM(CASE WHEN expense_date <= ? THEN amount ELSE 0 END)                               AS billed_spend,
-                    SUM(amount) AS total_spend
+                    SUM(CASE WHEN expense_date <= ? THEN amount ELSE 0 END)                               AS total_spend
                FROM expenses
               WHERE tenant_id = ? AND card_id = ?
               GROUP BY category"
@@ -122,6 +122,7 @@ class CardCycleHelper
                 $d['last_statement_date'], $d['current_cycle_end'],
                 $d['last_statement_date'], $d['current_cycle_end'],
                 $d['last_statement_date'],
+                $today,
                 $tenantId, $cardId,
             ]);
             $prevSpend = $curSpend = $cbRecorded = $billedSpend = $totalSpend = $cbExpected = 0.0;
@@ -169,14 +170,15 @@ class CardCycleHelper
                 'utilization_pct'         => $limit > 0 ? round($outstanding / $limit * 100, 1) : null,
                 'cashback_expected'       => round($cbExpected, 2),
                 'cashback_recorded'       => round($cbRecorded, 2),
-                'status'                  => self::statusFor($dueRemaining, round($prevSpend, 2), $daysToDue),
+                'status'                  => self::statusFor($dueRemaining, round($prevSpend, 2), $daysToDue, $carriedOver),
             ];
         }
         return $rows;
     }
 
     /**
-     * Cards with an unpaid statement that is overdue or due within $days, soonest first.
+     * Cards with an unpaid statement that is overdue (also an earlier one) or due within $days,
+     * overdue first, then soonest first.
      * Same row shape as cycles(); every returned row has a non-null last_statement_due_date
      * and days_to_due, and due_remaining > 0.
      *
@@ -187,11 +189,13 @@ class CardCycleHelper
         $rows = array_values(array_filter(
             self::cycles($pdo, $tenantId, $today),
             function (array $r) use ($days): bool {
-                return $r['due_remaining'] > 0 && $r['days_to_due'] !== null && $r['days_to_due'] <= $days;
+                return $r['due_remaining'] > 0 && $r['days_to_due'] !== null
+                    && ($r['days_to_due'] <= $days || $r['status'] === 'overdue');
             }
         ));
         usort($rows, function (array $a, array $b): int {
-            return [$a['last_statement_due_date'], $a['card_name']] <=> [$b['last_statement_due_date'], $b['card_name']];
+            return [$a['status'] !== 'overdue', $a['last_statement_due_date'], $a['card_name']]
+                <=> [$b['status'] !== 'overdue', $b['last_statement_due_date'], $b['card_name']];
         });
         return $rows;
     }
@@ -291,8 +295,11 @@ class CardCycleHelper
         return self::date($date)->modify(($days >= 0 ? '+' : '') . $days . ' days')->format('Y-m-d');
     }
 
-    /** 'overdue' | 'due_soon' | 'paid' | 'ok'. */
-    public static function statusFor(float $dueRemaining, float $lastStatementAmount, ?int $daysToDue): string
+    /**
+     * 'overdue' | 'due_soon' | 'paid' | 'ok'. $carriedOver is the unpaid part of earlier statements:
+     * their due date is never later than the last statement date, so any such amount is overdue.
+     */
+    public static function statusFor(float $dueRemaining, float $lastStatementAmount, ?int $daysToDue, float $carriedOver = 0.0): string
     {
         if ($dueRemaining <= 0) {
             return $lastStatementAmount > 0 ? 'paid' : 'ok';
@@ -300,7 +307,7 @@ class CardCycleHelper
         if ($daysToDue === null) {
             return 'ok';
         }
-        if ($daysToDue < 0) {
+        if ($daysToDue < 0 || $carriedOver > 0) {
             return 'overdue';
         }
         return $daysToDue <= self::DUE_SOON_DAYS ? 'due_soon' : 'ok';
@@ -349,11 +356,17 @@ class CardCycleHelper
         return $map[$status] ?? 'secondary';
     }
 
-    /** Short human label for days_to_due ("Due today", "3 days left", "2 days overdue"). */
-    public static function dueLabel(?int $daysToDue): string
+    /**
+     * Short human label for days_to_due ("Due today", "3 days left", "2 days overdue"). Pass the row's
+     * carried_over too, so a card with an unpaid earlier statement does not read "20 days left".
+     */
+    public static function dueLabel(?int $daysToDue, float $carriedOver = 0.0): string
     {
         if ($daysToDue === null) {
             return 'No due day set';
+        }
+        if ($daysToDue >= 0 && $carriedOver > 0) {
+            return 'Earlier statement overdue';
         }
         if ($daysToDue === 0) {
             return 'Due today';

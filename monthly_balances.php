@@ -87,11 +87,13 @@ Layout::sidebar();
 
     <?php
     // RECONCILIATION LOGIC
-    // Opening + income - expenses/card payments, all in AED (shared with reconcile_fix.php)
+    // Opening + income - expenses/card payments, all in AED (shared with reconcile_fix.php).
+    // The net effect of transfers (fees, exchange-rate gaps) is already part of income/expense.
     $recon = BalanceHelper::monthlyReconciliation($pdo, $tenant_id, $month, $year);
     $opening_balance = $recon['opening'];
     $m_income        = $recon['income'];
     $m_expense       = $recon['expense'];
+    $m_transfers     = $recon['transfers'];
 
     $expected_balance = $opening_balance + $m_income - $m_expense;
     $actual_balance = $total;
@@ -99,7 +101,7 @@ Layout::sidebar();
     ?>
 
     <!-- Reconciliation Widget -->
-    <?php if ($total > 0): ?>
+    <?php if (BalanceHelper::latestPerBank($pdo, $tenant_id, $month_end)): // overdrawn or zero totals count too ?>
         <div class="glass-panel-premium p-4 mb-4 shadow-sm">
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h5 class="fw-bold mb-0 text-dark">
@@ -116,7 +118,7 @@ Layout::sidebar();
                 <div class="col-md-4 border-end">
                     <span class="text-muted small text-uppercase">Expected (Calculated)</span>
                     <div class="h5 fw-bold text-dark mt-1">AED <?php echo number_format($expected_balance); ?></div>
-                    <div class="x-small text-muted">(Open: <?php echo number_format($opening_balance); ?> + Inc: <?php echo number_format($m_income); ?> - Exp &amp; card payments: <?php echo number_format($m_expense); ?>)</div>
+                    <div class="x-small text-muted">(Open: <?php echo number_format($opening_balance); ?> + Inc: <?php echo number_format($m_income - max(0, $m_transfers)); ?> - Exp &amp; card payments: <?php echo number_format($m_expense - max(0, -$m_transfers)); ?><?php if (abs($m_transfers) >= 0.01): ?> <?php echo $m_transfers > 0 ? '+' : '-'; ?> <a href="transfers.php?month=<?php echo (int) $month; ?>&amp;year=<?php echo (int) $year; ?>" title="Transfer fees and exchange-rate differences between your own banks">Transfers</a>: <?php echo number_format(abs($m_transfers), 2); ?><?php endif; ?>)</div>
                 </div>
                 <div class="col-md-4 border-end">
                     <span class="text-muted small text-uppercase">Actual (Recorded)</span>

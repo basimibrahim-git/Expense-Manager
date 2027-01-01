@@ -10,6 +10,9 @@ Bootstrap::init();
 
 Layout::header();
 Layout::sidebar();
+?>
+<link rel="stylesheet" href="assets/css/income.css?v=<?php echo (int) @filemtime(__DIR__ . '/assets/css/income.css'); ?>">
+<?php
 
 $year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options' => ['min_range' => 2000, 'max_range' => 2100]]) ?: (int) date('Y');
 $tenant_id = (int) $_SESSION['tenant_id'];
@@ -55,18 +58,18 @@ $current_year = date('Y');
     <!-- Header & Controls -->
     <div class="row align-items-center mb-4 g-3">
         <div class="col-md-6">
-            <h1 class="h3 fw-bold mb-1 text-dark">Liquid Net Worth Map</h1>
+            <h1 class="h3 fw-bold mb-1 text-body">Liquid Net Worth Map</h1>
             <p class="text-muted mb-0">Monthly snapshots of cash reserves across all bank assets for <strong><?php echo (int) $year; ?></strong></p>
         </div>
         <div class="col-md-6">
-            <div class="d-flex justify-content-md-end gap-2 align-items-center">
+            <div class="d-flex flex-wrap justify-content-md-end gap-2 align-items-center">
                 <a href="my_banks.php" class="btn btn-outline-primary rounded-pill px-4 hover-lift">
                     <i class="fa-solid fa-list me-1"></i> Manage Accounts
                 </a>
                 <div class="btn-group shadow-sm" style="border-radius: 50px; overflow: hidden;">
-                    <a href="?year=<?php echo max(2000, $year - 1); ?>" class="btn btn-light px-3"><i class="fa-solid fa-chevron-left"></i></a>
-                    <span class="btn btn-light fw-bold px-4 disabled text-dark" style="opacity: 1;"><?php echo (int) $year; ?></span>
-                    <a href="?year=<?php echo min(2100, $year + 1); ?>" class="btn btn-light px-3"><i class="fa-solid fa-chevron-right"></i></a>
+                    <a href="?year=<?php echo max(2000, $year - 1); ?>" class="btn btn-light px-3" aria-label="Previous year"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></a>
+                    <span class="btn btn-light fw-bold px-4 disabled" style="opacity: 1;"><?php echo (int) $year; ?></span>
+                    <a href="?year=<?php echo min(2100, $year + 1); ?>" class="btn btn-light px-3" aria-label="Next year"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></a>
                 </div>
             </div>
         </div>
@@ -76,11 +79,11 @@ $current_year = date('Y');
     <div class="row mb-4">
         <div class="col-12">
             <div class="glass-panel-premium p-4 shadow-sm">
-                <h5 class="fw-bold mb-3 text-dark d-flex align-items-center">
+                <h5 class="fw-bold mb-3 text-body d-flex align-items-center">
                     <i class="fa-solid fa-chart-area text-info me-2"></i> <?php echo (int) $year; ?> Net Worth Trend Line
                 </h5>
                 <div style="position: relative; height: 160px; width: 100%;">
-                    <canvas id="netWorthTrendChart"></canvas>
+                    <canvas id="netWorthTrendChart" role="img" aria-label="Line chart of the total bank balance at each month end in <?php echo (int) $year; ?>. The same totals are listed by month below."></canvas>
                 </div>
             </div>
         </div>
@@ -96,20 +99,20 @@ $current_year = date('Y');
 
             // Custom Card Design
             if ($is_current) {
-                $card_style = "background: linear-gradient(135deg, #0ea5e9, #0284c7); border: none !important; color: #ffffff;";
+                $card_style = "background: linear-gradient(135deg, #0369a1, #075985); border: none !important; color: #ffffff;";
                 $title_color = "text-white";
                 $text_muted_class = "text-white-50";
                 $val_color = "text-white";
             } else {
-                $card_style = "background: rgba(255, 255, 255, 0.45); border: 1px solid rgba(255, 255, 255, 0.25);";
-                $title_color = "text-dark";
+                $card_style = ""; // theme background and border come from the card classes
+                $title_color = "text-body";
                 $text_muted_class = "text-muted";
                 $val_color = "text-primary";
             }
             ?>
             <div class="col-6 col-md-4 col-lg-3">
                 <a href="monthly_balances.php?month=<?php echo $num; ?>&year=<?php echo (int) $year; ?>" class="text-decoration-none d-block h-100">
-                    <div class="glass-panel-premium p-4 h-100 d-flex flex-column justify-content-between text-center hover-lift position-relative overflow-hidden" 
+                    <div class="glass-panel-premium month-grid-card month-card p-4 h-100 d-flex flex-column justify-content-between text-center hover-lift position-relative overflow-hidden" 
                          style="border-radius: 16px; min-height: 180px; <?php echo $card_style; ?>">
                         
                         <div>
@@ -128,13 +131,13 @@ $current_year = date('Y');
 
                         <div class="mt-4">
                             <?php if ($has_data): ?>
-                                <h3 class="fw-bold mb-0 <?php echo $val_color; ?>">
+                                <h3 class="month-card-amount fw-bold mb-0 <?php echo $val_color; ?>">
                                     <small style="font-size: 0.55em;">AED</small> 
                                     <span class="blur-sensitive"><?php echo number_format($total, 2); ?></span>
                                 </h3>
                                 <div class="small <?php echo $text_muted_class; ?> mt-1">Balance at Month End</div>
                             <?php else: ?>
-                                <div class="<?php echo $text_muted_class; ?> small py-2 border border-dashed rounded-pill" style="border-color: rgba(0,0,0,0.08) !important;">
+                                <div class="<?php echo $text_muted_class; ?> small py-2 border border-dashed rounded-pill" style="border-color: var(--bs-border-color) !important;">
                                     No Snapshot
                                 </div>
                             <?php endif; ?>
@@ -198,12 +201,7 @@ $current_year = date('Y');
                 scales: {
                     y: {
                         beginAtZero: true,
-                        grid: { 
-                            color: 'rgba(0, 0, 0, 0.05)',
-                            drawBorder: false
-                        },
                         ticks: {
-                            color: '#64748b',
                             font: { size: 10 },
                             callback: function(value) {
                                 return 'AED ' + value.toLocaleString();
@@ -213,7 +211,6 @@ $current_year = date('Y');
                     x: {
                         grid: { display: false },
                         ticks: {
-                            color: '#64748b',
                             font: { size: 10 }
                         }
                     }

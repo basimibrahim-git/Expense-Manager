@@ -96,17 +96,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 // Fetch users for specific tenant if requested
 $memberList = [];
 $viewingTenantName = "";
-if (isset($_GET['view_members'])) {
-    $vId = intval($_GET['view_members']);
-    $stmt = $pdo->prepare("SELECT name, email, role, permission FROM users WHERE tenant_id = ?");
-    $stmt->execute([$vId]);
-    $memberList = $stmt->fetchAll();
-
-    $stmt = $pdo->prepare("SELECT family_name FROM tenants WHERE id = ?");
-    $stmt->execute([$vId]);
-    $viewingTenantName = $stmt->fetchColumn();
-}
+$tenants = [];
 try {
+    if (isset($_GET['view_members'])) {
+        $vId = intval($_GET['view_members']);
+        $stmt = $pdo->prepare("SELECT name, email, role, permission FROM users WHERE tenant_id = ?");
+        $stmt->execute([$vId]);
+        $memberList = $stmt->fetchAll();
+
+        $stmt = $pdo->prepare("SELECT family_name FROM tenants WHERE id = ?");
+        $stmt->execute([$vId]);
+        $viewingTenantName = (string) $stmt->fetchColumn();
+    }
+
     $stmt = $pdo->query("
         SELECT t.*,
                (SELECT COUNT(*) FROM users WHERE tenant_id = t.id) as user_count,
@@ -119,26 +121,16 @@ try {
     error_log("Load tenants failed: " . $e->getMessage());
     $error = "Failed to load tenants: A system error occurred.";
 }
+
+$page_title = 'Manage Tenants';
+Layout::header();
+Layout::sidebar();
 ?>
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Manage Tenants | ExpenseMngr</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="../assets/css/style.css">
-</head>
-
-<body>
-    <?php Layout::sidebar(); ?>
 
     <div class="container-fluid py-4">
         <div class="mb-4">
             <!-- Security Audit: Validated Outputs and Generic Errors -->
-            <h2 class="fw-bold mb-0 text-danger"><i class="fa-solid fa-people-roof me-2"></i>Tenant Management</h2>
+            <h1 class="h3 fw-bold mb-1">Tenant Management</h1>
 
             <p class="text-muted">Overview of all family accounts in the system</p>
         </div>
@@ -154,51 +146,53 @@ try {
                 <table class="table table-hover align-middle mb-0">
                     <thead class="bg-light">
                         <tr>
-                            <th class="ps-4">Family Name</th>
-                            <th>Family Admin</th>
-                            <th>Members</th>
-                            <th>Created On</th>
-                            <th class="text-end pe-4">Status</th>
+                            <th class="ps-2 ps-md-4">Family Name</th>
+                            <th class="d-none d-md-table-cell">Family Admin</th>
+                            <th class="d-none d-md-table-cell">Members</th>
+                            <th class="d-none d-md-table-cell">Created On</th>
+                            <th class="text-end pe-2 pe-md-4">Status</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($tenants as $tenant): ?>
                             <tr>
-                                <td class="ps-4">
+                                <td class="ps-2 ps-md-4">
                                     <span class="fw-bold">
                                         <?php echo htmlspecialchars($tenant['family_name']); ?>
                                     </span>
                                     <small class="text-muted d-block">ID: #
                                         <?php echo htmlspecialchars($tenant['id']); ?>
                                     </small>
+                                    <small class="text-muted d-block d-md-none"><?php echo Html::e(($tenant['admin_name'] ?? 'Unassigned') . ' · ' . date('d M Y', strtotime($tenant['created_at']))); ?></small>
+                                    <a href="?view_members=<?php echo (int) $tenant['id']; ?>" class="d-md-none small"><?php echo (int) $tenant['user_count']; ?> users</a>
                                 </td>
-                                <td>
+                                <td class="d-none d-md-table-cell">
                                     <?php echo htmlspecialchars($tenant['admin_name'] ?? 'Unassigned'); ?>
                                 </td>
-                                <td>
+                                <td class="d-none d-md-table-cell">
                                     <a href="?view_members=<?php echo htmlspecialchars($tenant['id']); ?>"
-                                        class="text-decoration-none">
+                                        class="text-decoration-none" aria-label="<?php echo Html::e('View ' . $tenant['user_count'] . ' users of ' . $tenant['family_name']); ?>">
                                         <span class="badge bg-primary rounded-pill cursor-pointer hover-shadow">
                                             <?php echo htmlspecialchars($tenant['user_count']); ?> Users
                                         </span>
                                     </a>
                                 </td>
-                                <td>
+                                <td class="d-none d-md-table-cell text-nowrap">
                                     <small class="text-secondary">
                                         <?php echo date('d M Y', strtotime($tenant['created_at'])); ?>
                                     </small>
                                 </td>
-                                <td class="text-end pe-4">
+                                <td class="text-end pe-2 pe-md-4">
                                     <div class="d-flex justify-content-end align-items-center gap-2">
-                                        <button class="btn btn-sm btn-outline-success border-0" title="Add Member"
+                                        <button type="button" class="btn btn-icon btn-outline-success border-0" title="Add Member" aria-label="<?php echo Html::e('Add member to ' . $tenant['family_name']); ?>"
                                             data-onclick="openAddMemberModal" data-args="<?php echo Html::args((int) $tenant['id'], $tenant['family_name']); ?>">
                                             <i class="fa-solid fa-user-plus"></i>
                                         </button>
-                                        <button class="btn btn-sm btn-outline-primary border-0" title="Rename Family"
+                                        <button type="button" class="btn btn-icon btn-outline-primary border-0" title="Rename Family" aria-label="<?php echo Html::e('Rename ' . $tenant['family_name']); ?>"
                                             data-onclick="openEditModal" data-args="<?php echo Html::args((int) $tenant['id'], $tenant['family_name']); ?>">
                                             <i class="fa-solid fa-pen-to-square"></i>
                                         </button>
-                                        <span class="badge bg-success">Active</span>
+                                        <span class="badge bg-success d-none d-md-inline-block">Active</span>
                                     </div>
                                 </td>
                             </tr>
@@ -210,12 +204,12 @@ try {
     </div>
 
     <!-- Edit Modal -->
-    <div class="modal fade" id="editTenantModal" tabindex="-1">
+    <div class="modal fade" id="editTenantModal" tabindex="-1" aria-labelledby="editTenantModalLabel">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content glass-panel border-0">
                 <div class="modal-header border-0 pb-0">
-                    <h5 class="modal-title fw-bold">Rename Family Account</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <h5 class="modal-title fw-bold" id="editTenantModalLabel">Rename Family Account</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <form method="POST">
@@ -238,12 +232,12 @@ try {
     </div>
 
     <!-- Add Member Modal -->
-    <div class="modal fade" id="addMemberModal" tabindex="-1">
+    <div class="modal fade" id="addMemberModal" tabindex="-1" aria-labelledby="addMemberModalLabel">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content glass-panel border-0">
                 <div class="modal-header border-0 pb-0">
-                    <h5 class="modal-title fw-bold">Add Member to <span id="addMemberFamilyName"></span></h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <h5 class="modal-title fw-bold" id="addMemberModalLabel">Add Member to <span id="addMemberFamilyName"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <form method="POST">
@@ -283,12 +277,12 @@ try {
     </div>
 
     <!-- View Members Modal -->
-    <div class="modal fade" id="viewMembersModal" tabindex="-1">
+    <div class="modal fade" id="viewMembersModal" tabindex="-1" aria-labelledby="viewMembersModalLabel">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content glass-panel border-0">
                 <div class="modal-header border-0 pb-0">
-                    <h5 class="modal-title fw-bold">Members of <?php echo htmlspecialchars($viewingTenantName); ?></h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <h5 class="modal-title fw-bold" id="viewMembersModalLabel">Members of <?php echo htmlspecialchars($viewingTenantName); ?></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <?php if (empty($memberList)): ?>
@@ -303,7 +297,7 @@ try {
                                         <div class="small text-muted"><?php echo htmlspecialchars($m['email']); ?></div>
                                     </div>
                                     <span
-                                        class="badge <?php echo $m['role'] === 'family_admin' ? 'bg-warning' : 'bg-secondary'; ?> rounded-pill">
+                                        class="badge <?php echo $m['role'] === 'family_admin' ? 'text-bg-warning' : 'bg-secondary'; ?> rounded-pill">
                                         <?php echo htmlspecialchars($m['role']); ?>
                                     </span>
                                 </div>
@@ -336,6 +330,3 @@ try {
         <?php endif; ?>
     </script>
     <?php Layout::footer(); ?>
-</body>
-
-</html>

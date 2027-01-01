@@ -5,6 +5,8 @@ use App\Core\Bootstrap;
 use App\Helpers\Layout;
 use App\Helpers\Html;
 use App\Helpers\CardCycleHelper;
+use App\Helpers\BalanceHelper;
+use App\Helpers\SecurityHelper;
 
 Bootstrap::init();
 
@@ -35,6 +37,14 @@ if ($cycle !== null) {
     $cycle_txn_count = (int) $cnt->fetchColumn();
 }
 $can_edit = ($_SESSION['permission'] ?? 'edit') !== 'read_only';
+
+// Recorded bill payments (p.* because balance_amount only exists after the 2027_01_02 migration)
+$stmt = $pdo->prepare("SELECT p.*, b.bank_name AS source_bank, b.currency AS source_currency FROM card_payments p
+    LEFT JOIN banks b ON b.id = p.bank_id AND b.tenant_id = p.tenant_id
+    WHERE p.tenant_id = ? AND p.card_id = ? ORDER BY p.payment_date DESC, p.id DESC");
+$stmt->execute([$_SESSION['tenant_id'], $card['id']]);
+$payments = $stmt->fetchAll();
+$undo_ready = BalanceHelper::paymentUndoReady($pdo);
 
 Layout::header();
 Layout::sidebar();
@@ -97,7 +107,7 @@ Layout::sidebar();
                     <div>
                         <small class="text-white-50 d-block">Limit</small>
                         <span class="fw-bold fs-5">
-                            <?php echo Html::e($card['currency'] ?: 'AED') . ' ' . number_format((float) $card['limit_amount'], 2); ?>
+                            <?php echo Html::e(($card['currency'] ?? '') ?: 'AED') . ' ' . number_format((float) $card['limit_amount'], 2); ?>
                         </span>
                     </div>
                     <span class="badge bg-white text-dark">
@@ -153,7 +163,7 @@ Layout::sidebar();
                 <div class="col-6 col-md-4">
                     <div class="text-muted small">Currency</div>
                     <div class="fw-bold">
-                        <?php echo Html::e($card['currency']); ?>
+                        <?php echo Html::e(($card['currency'] ?? '') ?: 'AED'); ?>
                     </div>
                 </div>
                 <div class="col-6 col-md-4">
@@ -214,7 +224,7 @@ Layout::sidebar();
                         <span class="badge rounded-pill bg-<?php echo $stColor; ?><?php echo $stColor === 'warning' ? ' text-dark' : ''; ?> ms-1"><?php echo Html::e($stLabel); ?></span>
                     </div>
                     <?php if ($cycle['due_remaining'] > 0 && $cycle['days_to_due'] !== null): ?>
-                        <div class="small mt-1 text-<?php echo $stColor === 'secondary' ? 'muted' : $stColor; ?>"><?php echo Html::e(CardCycleHelper::dueLabel($cycle['days_to_due'])); ?></div>
+                        <div class="small mt-1 text-<?php echo $stColor === 'secondary' ? 'muted' : $stColor; ?>"><?php echo Html::e($cycle['status'] === 'overdue' && $cycle['days_to_due'] >= 0 && $cycle['carried_over'] > 0 ? 'Earlier statement overdue' : CardCycleHelper::dueLabel($cycle['days_to_due'])); ?></div>
                     <?php endif; ?>
                 </div>
             </div>
@@ -240,6 +250,74 @@ Layout::sidebar();
                 <div class="progress-bar bg-<?php echo $utilColor; ?>" role="progressbar" style="width: <?php echo $util !== null ? min($util, 100) : 0; ?>%;"></div>
             </div>
             <div class="form-text">Outstanding is all spend recorded on this card minus all payments recorded, so it only reflects what was entered in the app.</div>
+        </div>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
+
+<?php if ($card['card_type'] === 'Credit' || $payments): ?>
+<!-- Payment history -->
+<div class="glass-panel p-4 mt-4">
+    <h5 class="fw-bold mb-3"><i class="fa-solid fa-clock-rotate-left me-2 text-primary"></i> Payment history</h5>
+    <?php if ($can_edit && $payments && !$undo_ready): ?>
+        <div class="alert alert-warning border-0 rounded-4">
+            <i class="fa-solid fa-database me-2"></i> To delete payments, run <code>migrations/2027_01_02_transfers.sql</code> in phpMyAdmin first.
+        </div>
+    <?php endif; ?>
+    <?php if (!$payments): ?>
+        <p class="text-muted mb-0">No payments recorded for this card yet.</p>
+    <?php else: ?>
+        <div class="table-responsive" style="max-height: 420px;">
+            <table class="table align-middle mb-0">
+                <thead>
+                    <tr class="small text-muted">
+                        <th scope="col">Date</th>
+                        <th scope="col">Paid from</th>
+                        <th scope="col" class="text-end">Amount</th>
+                        <?php if ($can_edit && $undo_ready): ?><th scope="col"><span class="visually-hidden">Actions</span></th><?php endif; ?>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach ($payments as $p): ?>
+                        <?php
+                        $exact = $p['balance_amount'] ?? null;
+                        $src_cur = strtoupper($p['source_currency'] ?: 'AED');
+                        if ($p['source_bank'] === null) {
+                            $effect = 'It is not linked to a bank, so no balance will change.';
+                        } elseif ($exact !== null) {
+                            $effect = $src_cur . ' ' . number_format((float) $exact, 2) . ' will be returned to ' . $p['source_bank'] . '.';
+                        } else {
+                            $effect = 'The exact deduction was not stored for this older payment, so the amount returned to ' . $p['source_bank'] . ' is calculated from the AED amount'
+                                . ($src_cur !== 'AED' ? " at today's rate" : '') . '.';
+                        }
+                        ?>
+                        <tr>
+                            <td class="text-nowrap"><?php echo date('d M Y', strtotime($p['payment_date'])); ?></td>
+                            <td>
+                                <?php if ($p['source_bank'] !== null): ?>
+                                    <?php echo Html::e($p['source_bank']); ?>
+                                    <?php if ($exact !== null && $src_cur !== 'AED'): ?><div class="small text-muted blur-sensitive"><?php echo Html::e($src_cur); ?> <?php echo number_format((float) $exact, 2); ?></div><?php endif; ?>
+                                <?php else: ?>
+                                    <span class="text-muted"><?php echo $exact !== null ? 'Deleted bank' : 'No bank linked'; ?></span>
+                                <?php endif; ?>
+                            </td>
+                            <td class="text-end text-nowrap fw-bold blur-sensitive">AED <?php echo number_format((float) $p['amount'], 2); ?></td>
+                            <?php if ($can_edit && $undo_ready): ?>
+                            <td class="text-end">
+                                <form action="card_actions.php" method="POST" class="d-inline"
+                                    data-confirm="<?php echo Html::e('Delete the payment of AED ' . number_format((float) $p['amount'], 2) . ' made on ' . date('d M Y', strtotime($p['payment_date'])) . '? ' . $effect); ?>">
+                                    <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
+                                    <input type="hidden" name="action" value="delete_payment">
+                                    <input type="hidden" name="payment_id" value="<?php echo (int) $p['id']; ?>">
+                                    <input type="hidden" name="card_id" value="<?php echo (int) $card['id']; ?>">
+                                    <button type="submit" class="btn btn-sm btn-light text-danger rounded-pill px-3" title="Delete payment" aria-label="Delete payment"><i class="fa-solid fa-trash"></i></button>
+                                </form>
+                            </td>
+                            <?php endif; ?>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
         </div>
     <?php endif; ?>
 </div>

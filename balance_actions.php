@@ -41,6 +41,9 @@ if ($action == 'add_balance' && $_SERVER['REQUEST_METHOD'] == 'POST') {
         Flash::redirect('add_balance.php', 'error', 'Invalid date format');
     }
     $date = $dateRaw;
+    if ($date > date('Y-m-d')) {
+        Flash::redirect('add_balance.php', 'error', 'The snapshot date cannot be in the future');
+    }
 
     if (!$bank_id) {
         Flash::redirect('add_balance.php', 'error', 'Select a bank');

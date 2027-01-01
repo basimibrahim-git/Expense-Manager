@@ -56,9 +56,9 @@ if ($tables) {
 
 $status_badges = [
     'active'             => ['bg-success', 'Connected'],
-    'pending'            => ['bg-info text-dark', 'Preparing data'],
-    'reconnect_required' => ['bg-warning text-dark', 'Reconnect needed'],
-    'consent_expired'    => ['bg-warning text-dark', 'Consent expired'],
+    'pending'            => ['text-bg-info', 'Preparing data'],
+    'reconnect_required' => ['text-bg-warning', 'Reconnect needed'],
+    'consent_expired'    => ['text-bg-warning', 'Consent expired'],
 ];
 
 function leanWhen(?string $ts): string
@@ -70,10 +70,24 @@ Layout::header();
 Layout::sidebar();
 ?>
 
+<style>
+    /* Phones: account and balance on the first line, the linked bank below them */
+    @media (max-width: 767.98px) {
+        .lean-accounts-table thead { display: none; }
+        .lean-accounts-table tr {
+            display: grid;
+            grid-template-columns: 1fr auto;
+            border-bottom: 1px solid var(--bs-border-color, #dee2e6);
+        }
+        .lean-accounts-table td { border-bottom: 0; }
+        .lean-accounts-table .lean-link-cell { grid-column: 1 / -1; }
+    }
+</style>
+
 <div class="container-fluid py-4">
     <div class="row align-items-center mb-4 g-3">
         <div class="col-lg-6">
-            <h1 class="h3 fw-bold mb-1 text-dark">Open Banking</h1>
+            <h1 class="h3 fw-bold mb-1">Open Banking</h1>
             <p class="text-muted mb-0">Bank accounts linked through Lean. Balances sync daily; transactions wait for your review.</p>
         </div>
         <?php if ($configured && $tables): ?>
@@ -105,7 +119,7 @@ Layout::sidebar();
     <?php if (!$configured || !$tables): ?>
         <div class="glass-panel-premium p-5 text-center mx-auto" style="max-width: 640px;">
             <i class="fa-solid fa-plug-circle-xmark fa-3x text-muted opacity-50 mb-3"></i>
-            <h5 class="fw-bold text-dark">Open banking is not configured</h5>
+            <h5 class="fw-bold text-body">Open banking is not configured</h5>
             <p class="text-muted small mb-3">The administrator has not set up the Lean integration for this site yet. Balances can still be recorded manually.</p>
             <a href="my_banks.php" class="btn btn-outline-primary rounded-pill px-4">Go to My Banks</a>
         </div>
@@ -113,7 +127,7 @@ Layout::sidebar();
     <?php elseif (empty($entities)): ?>
         <div class="glass-panel-premium p-5 text-center mx-auto" style="max-width: 640px;">
             <i class="fa-solid fa-building-columns fa-3x text-muted opacity-25 mb-3"></i>
-            <h5 class="fw-bold text-dark">No banks connected yet</h5>
+            <h5 class="fw-bold text-body">No banks connected yet</h5>
             <p class="text-muted small mb-3">Connect a UAE bank to keep balances up to date automatically and import transactions in a few clicks.</p>
             <?php if ($can_manage): ?>
                 <a href="lean_connect.php" class="btn btn-primary rounded-pill px-4"><i class="fa-solid fa-link me-1"></i> Connect a bank</a>
@@ -131,11 +145,11 @@ Layout::sidebar();
             <div class="glass-panel-premium p-4 mb-4 shadow-sm">
                 <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
                     <div class="d-flex align-items-center">
-                        <div class="rounded-circle bg-primary bg-opacity-10 text-primary d-flex align-items-center justify-content-center me-3" style="width:48px;height:48px;">
+                        <div class="rounded-circle bg-primary bg-opacity-10 text-primary d-flex align-items-center justify-content-center me-3 flex-shrink-0" style="width:48px;height:48px;">
                             <i class="fa-solid fa-building-columns"></i>
                         </div>
                         <div>
-                            <h5 class="fw-bold mb-0 text-dark"><?php echo Html::e($entity['bank_name'] ?: 'Bank'); ?>
+                            <h5 class="fw-bold mb-0 text-body"><?php echo Html::e($entity['bank_name'] ?: 'Bank'); ?>
                                 <span class="badge rounded-pill <?php echo $badge_class; ?> ms-2 small"><?php echo Html::e($badge_text); ?></span>
                             </h5>
                             <small class="text-muted">Connected <?php echo Html::e(date('d M Y', strtotime($entity['created_at']))); ?> · Last sync <?php echo Html::e(leanWhen($entity['last_synced_at'])); ?></small>
@@ -166,21 +180,22 @@ Layout::sidebar();
                     <p class="text-muted small mb-0">No accounts received yet. They appear after the first successful sync.</p>
                 <?php else: ?>
                     <div class="table-responsive">
-                        <table class="table align-middle mb-0">
+                        <table class="table align-middle mb-0 lean-accounts-table">
                             <thead>
                                 <tr class="small text-muted text-uppercase">
                                     <th>Account</th>
                                     <th class="text-end">Balance</th>
                                     <th>Last sync</th>
-                                    <th style="min-width: 280px;">Feeds balance of</th>
+                                    <th style="min-width: 220px;">Feeds balance of</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <?php foreach ($accounts as $acc): ?>
                                     <tr>
                                         <td>
-                                            <div class="fw-bold text-dark"><?php echo Html::e($acc['display_name'] ?: 'Account'); ?></div>
+                                            <div class="fw-bold text-body"><?php echo Html::e($acc['display_name'] ?: 'Account'); ?></div>
                                             <small class="text-muted"><?php echo Html::e(implode(' · ', array_filter([(string) $acc['masked_number'], ucfirst(strtolower((string) $acc['account_type'])), $acc['currency']]))); ?></small>
+                                            <small class="d-md-none d-block text-muted">Last sync: <?php echo Html::e(leanWhen($acc['last_synced_at'])); ?></small>
                                         </td>
                                         <td class="text-end text-nowrap">
                                             <?php if ($acc['last_balance'] !== null): ?>
@@ -190,14 +205,14 @@ Layout::sidebar();
                                                 <span class="text-muted">—</span>
                                             <?php endif; ?>
                                         </td>
-                                        <td class="small text-muted text-nowrap"><?php echo Html::e(leanWhen($acc['last_synced_at'])); ?></td>
-                                        <td>
+                                        <td class="small text-muted text-nowrap d-none d-md-table-cell"><?php echo Html::e(leanWhen($acc['last_synced_at'])); ?></td>
+                                        <td class="lean-link-cell">
                                             <?php if ($can_edit): ?>
                                                 <form method="POST" action="lean_actions.php" class="d-flex gap-2">
                                                     <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
                                                     <input type="hidden" name="action" value="map_account">
                                                     <input type="hidden" name="account_row_id" value="<?php echo (int) $acc['id']; ?>">
-                                                    <select name="bank_target" class="form-select form-select-sm rounded-pill" aria-label="Linked bank">
+                                                    <select name="bank_target" class="form-select form-select-sm rounded-pill" aria-label="<?php echo Html::e('Linked bank for ' . ($acc['display_name'] ?: 'account')); ?>">
                                                         <option value="">— Not linked —</option>
                                                         <?php foreach ($banks as $b): ?>
                                                             <?php $same = strtoupper($b['currency']) === strtoupper($acc['currency']); ?>
@@ -209,9 +224,10 @@ Layout::sidebar();
                                                         <?php endforeach; ?>
                                                         <option value="new">+ Create a new bank from this account</option>
                                                     </select>
-                                                    <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3">Save</button>
+                                                    <button type="submit" class="btn btn-sm btn-primary rounded-pill px-3" aria-label="<?php echo Html::e('Save linked bank for ' . ($acc['display_name'] ?: 'account')); ?>">Save</button>
                                                 </form>
                                             <?php else: ?>
+                                                <span class="d-md-none text-muted small">Feeds balance of:</span>
                                                 <?php echo $acc['linked_bank_name'] ? Html::e($acc['linked_bank_name']) : '<span class="text-muted">Not linked</span>'; ?>
                                             <?php endif; ?>
                                         </td>

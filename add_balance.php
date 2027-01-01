@@ -16,10 +16,8 @@ $pre_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options' => [
 $default_date = date('Y-m-d');
 
 if ($pre_month && $pre_year) {
-    $default_date = sprintf('%04d-%02d-01', $pre_year, $pre_month);
-    if ($pre_month == date('n') && $pre_year == date('Y')) {
-        $default_date = date('Y-m-d');
-    }
+    // Last day of the chosen month, never later than today
+    $default_date = min(date('Y-m-t', mktime(0, 0, 0, $pre_month, 1, $pre_year)), $default_date);
 }
 
 // Fetch managed banks
@@ -79,7 +77,7 @@ $all_banks = $banks_stmt->fetchAll();
                     <div class="mb-4">
                         <label for="balance_date" class="form-label fw-bold text-muted small">Snapshot Date <span class="text-danger">*</span></label>
                         <input type="date" name="balance_date" id="balance_date" class="form-control rounded-pill px-3"
-                            value="<?php echo $default_date; ?>" required>
+                            value="<?php echo $default_date; ?>" max="<?php echo date('Y-m-d'); ?>" required>
                         <div class="form-text text-muted x-small ps-1 mt-1">The calendar date that matches this statement balance.</div>
                     </div>
 

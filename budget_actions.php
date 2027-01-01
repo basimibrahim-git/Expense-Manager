@@ -7,6 +7,7 @@ use App\Helpers\AuditHelper;
 use App\Helpers\Flash;
 use App\Helpers\Categories;
 use App\Helpers\BudgetAlertHelper;
+use App\Helpers\BudgetHelper;
 
 Bootstrap::init();
 
@@ -39,6 +40,9 @@ if ($action == 'save_budgets' && $_SERVER['REQUEST_METHOD'] == 'POST') {
     if (!is_array($budgets)) {
         $budgets = [];
     }
+    // "Carry unused amount to next month" switches: only the checked ones are sent
+    $rollover = is_array($_POST['rollover'] ?? null) ? $_POST['rollover'] : [];
+    $can_rollover = BudgetHelper::rolloverAvailable($pdo);
 
     try {
         $pdo->beginTransaction();
@@ -46,7 +50,8 @@ if ($action == 'save_budgets' && $_SERVER['REQUEST_METHOD'] == 'POST') {
         // The unique key is per user (user_id, category, month, year), so replace the tenant's row
         // explicitly instead of ON DUPLICATE KEY UPDATE, which left one row per family member.
         $delStmt = $pdo->prepare("DELETE FROM budgets WHERE tenant_id = ? AND category = ? AND month = ? AND year = ?");
-        $insStmt = $pdo->prepare("INSERT INTO budgets (user_id, tenant_id, category, amount, currency, month, year) VALUES (?, ?, ?, ?, 'AED', ?, ?)");
+        $insStmt = $pdo->prepare("INSERT INTO budgets (user_id, tenant_id, category, amount, currency, month, year" . ($can_rollover ? ', rollover' : '') . ")
+                                  VALUES (?, ?, ?, ?, 'AED', ?, ?" . ($can_rollover ? ', ?' : '') . ")");
 
         foreach ($budgets as $category => $amount) {
             $category = (string) $category;
@@ -58,7 +63,11 @@ if ($action == 'save_budgets' && $_SERVER['REQUEST_METHOD'] == 'POST') {
             // Amount 0/empty removes the target
             $delStmt->execute([$tenant_id, $category, $month, $year]);
             if ($amount > 0) {
-                $insStmt->execute([$user_id, $tenant_id, $category, $amount, $month, $year]);
+                $values = [$user_id, $tenant_id, $category, $amount, $month, $year];
+                if ($can_rollover) {
+                    $values[] = !empty($rollover[$category]) ? 1 : 0;
+                }
+                $insStmt->execute($values);
             }
         }
 

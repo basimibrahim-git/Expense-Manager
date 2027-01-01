@@ -128,7 +128,7 @@ class LeanSync
              ON DUPLICATE KEY UPDATE
                 bank_identifier = COALESCE(VALUES(bank_identifier), bank_identifier),
                 bank_name       = COALESCE(bank_name, VALUES(bank_name)),
-                status          = IF(status = 'pending', 'active', status)"
+                status          = IF(status IN ('pending', 'reconnect_required', 'consent_expired'), 'active', status)"
         );
         foreach ($client->entities($customerId) as $e) {
             $entityId = (string) ($e['id'] ?? $e['entity_id'] ?? '');
@@ -220,6 +220,10 @@ class LeanSync
         $pdo->beginTransaction();
         try {
             if ($target === 'new') {
+                // Banks only hold AED or INR: any other currency would be counted as AED in every total
+                if (!in_array(strtoupper($acc['currency'] ?: 'AED'), ['AED', 'INR'], true)) {
+                    throw new DomainException('Only AED and INR accounts can be linked.');
+                }
                 $name = trim(($acc['entity_bank'] ?: 'Bank') . ' ' . ($acc['display_name'] ?: ''));
                 $digits = preg_replace('/\D/', '', (string) $acc['masked_number']);
                 $type = stripos((string) $acc['account_type'], 'SAVING') !== false ? 'Savings' : 'Current';
@@ -276,7 +280,7 @@ class LeanSync
      *
      * @return array{entities: int, accounts: int, snapshots: int, transactions: int, errors: string[], busy: bool, refreshed: int}
      */
-    public static function syncTenant(PDO $pdo, int $tenantId, ?int $userId = null, bool $requestRefresh = false, ?string $onlyEntityId = null): array
+    public static function syncTenant(PDO $pdo, int $tenantId, ?int $userId = null, bool $requestRefresh = false, ?string $onlyEntityId = null, int $lockWait = 0): array
     {
         $sum = ['entities' => 0, 'accounts' => 0, 'snapshots' => 0, 'transactions' => 0, 'errors' => [], 'busy' => false, 'refreshed' => 0];
         if (!LeanClient::isConfigured()) {
@@ -285,8 +289,8 @@ class LeanSync
         }
 
         $lockName = 'lean_sync_' . $tenantId;
-        $lock = $pdo->prepare("SELECT GET_LOCK(?, 0)");
-        $lock->execute([$lockName]);
+        $lock = $pdo->prepare("SELECT GET_LOCK(?, ?)");
+        $lock->execute([$lockName, max(0, $lockWait)]);
         if ((int) $lock->fetchColumn() !== 1) {
             $sum['busy'] = true;
             return $sum;
@@ -364,6 +368,7 @@ class LeanSync
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON DUPLICATE KEY UPDATE id = id"
         );
+        $lastTx = $pdo->prepare("SELECT MAX(booking_date) FROM lean_transactions WHERE tenant_id = ? AND account_id = ?");
 
         foreach ($client->accounts($entityId) as $a) {
             $accountId = (string) ($a['account_id'] ?? '');
@@ -404,9 +409,15 @@ class LeanSync
             }
 
             // Transactions since the last sync (with overlap for late bookings), or the last 90 days
-            $from = $row['last_synced_at']
-                ? date('Y-m-d', strtotime($row['last_synced_at'] . ' -' . self::OVERLAP_DAYS . ' days'))
-                : date('Y-m-d', strtotime('-' . self::FIRST_SYNC_DAYS . ' days'));
+            $from = $firstFrom = date('Y-m-d', strtotime('-' . self::FIRST_SYNC_DAYS . ' days'));
+            if ($row['last_synced_at']) {
+                // A sync can succeed while the bank feed itself is behind, so also go back to the newest
+                // transaction we actually have (never further than the first-sync window).
+                $lastTx->execute([$tenantId, $accountId]);
+                $newest = $lastTx->fetchColumn();
+                $since  = min(substr((string) $row['last_synced_at'], 0, 10), $newest ?: $firstFrom);
+                $from   = max($firstFrom, date('Y-m-d', strtotime($since . ' -' . self::OVERLAP_DAYS . ' days')));
+            }
             $seen = []; // occurrence counter for id-less transactions (see normaliseTransaction)
             foreach ($client->transactions($entityId, $accountId, $from, $today) as $t) {
                 $tx = self::normaliseTransaction($t, $accountId, $currency, $seen);
@@ -567,7 +578,8 @@ class LeanSync
             $cur = strtoupper($r['currency'] ?: 'AED');
             if (!isset($rates[$cur])) {
                 $rate = ExchangeRateHelper::getRate($cur, 'AED', $pdo);
-                $rates[$cur] = $rate > 0 ? $rate : 1.0;
+                // Exactly 1.0 between two currencies is ExchangeRateHelper's "rate unknown" answer
+                $rates[$cur] = ($rate > 0 && $rate !== 1.0) ? $rate : 0.0;
             }
         }
 
@@ -597,10 +609,15 @@ class LeanSync
 
         // Existing manual entries on the same date and amount (open-banking imports excluded)
         $dupSql = $kind === 'expense'
-            ? "SELECT 1 FROM expenses WHERE tenant_id = ? AND expense_date = ? AND ABS(amount - ?) < 0.005 AND COALESCE(tags, '') <> 'open-banking' LIMIT 1"
-            : "SELECT 1 FROM income WHERE tenant_id = ? AND income_date = ? AND ABS(amount - ?) < 0.005
-                 AND id NOT IN (SELECT imported_income_id FROM lean_transactions WHERE tenant_id = ? AND imported_income_id IS NOT NULL) LIMIT 1";
+            ? "SELECT COUNT(*) FROM expenses WHERE tenant_id = ? AND expense_date = ? AND ABS(amount - ?) < 0.005 AND COALESCE(tags, '') <> 'open-banking'
+                 AND id NOT IN (SELECT imported_expense_id FROM lean_transactions WHERE tenant_id = ? AND imported_expense_id IS NOT NULL)"
+            : "SELECT COUNT(*) FROM income WHERE tenant_id = ? AND income_date = ? AND ABS(amount - ?) < 0.005
+                 AND id NOT IN (SELECT imported_income_id FROM lean_transactions WHERE tenant_id = ? AND imported_income_id IS NOT NULL)";
         $dupStmt = $pdo->prepare($dupSql);
+        // Each manual entry stands for one bank transaction only: with one manual AED 5 entry and two
+        // AED 5 debits that day, the first debit is the duplicate and the second can be imported.
+        $earlierStmt = $pdo->prepare("SELECT COUNT(*) FROM lean_transactions
+            WHERE tenant_id = ? AND booking_date = ? AND amount = ? AND currency = ? AND status <> 'imported' AND id < ?");
 
         $imported = $wrongDirection = $duplicates = 0;
         $pdo->beginTransaction();
@@ -614,7 +631,7 @@ class LeanSync
                 $orig = round(abs((float) $r['amount']), 2);
                 $aed  = round($orig * $rates[$cur], 2);
                 if ($aed <= 0) {
-                    continue;
+                    continue; // zero amount, or no exchange rate available: stays in the review list
                 }
                 // Stored amount is signed: negative = money out (debit), positive = money in (credit)
                 $signed = (float) $r['amount'];
@@ -622,12 +639,14 @@ class LeanSync
                     $wrongDirection++;
                     continue;
                 }
-                $dupStmt->execute($kind === 'expense'
-                    ? [$tenantId, $r['booking_date'], $aed]
-                    : [$tenantId, $r['booking_date'], $aed, $tenantId]);
-                if ($dupStmt->fetchColumn()) {
-                    $duplicates++;
-                    continue;
+                $dupStmt->execute([$tenantId, $r['booking_date'], $aed, $tenantId]);
+                $manualEntries = (int) $dupStmt->fetchColumn();
+                if ($manualEntries > 0) {
+                    $earlierStmt->execute([$tenantId, $r['booking_date'], $r['amount'], $r['currency'], $r['id']]);
+                    if ((int) $earlierStmt->fetchColumn() < $manualEntries) {
+                        $duplicates++;
+                        continue;
+                    }
                 }
                 $text = trim(($r['merchant'] ?? '') . ' ' . $r['description']);
                 $desc = trim((string) ($r['merchant'] ?: $r['description'])) ?: 'Bank transaction';
@@ -689,10 +708,15 @@ class LeanSync
         return $stmt->rowCount();
     }
 
-    /** Best-guess category from merchant/description keywords. */
-    public static function suggestCategory(string $text, string $kind): string
+    /**
+     * Keyword rules of suggestCategory(): category => lower-case keywords, checked in this order.
+     * Also sent to add_expense.php, whose script applies them the same way.
+     *
+     * @return array<string, string[]>
+     */
+    public static function categoryRules(string $kind): array
     {
-        $map = $kind === 'income' ? [
+        return $kind === 'income' ? [
             'Salary'     => ['salary', 'payroll', 'wps', 'sal'],
             'Bonus'      => ['bonus'],
             'Incentives' => ['incentive', 'commission'],
@@ -719,8 +743,13 @@ class LeanSync
             'Education'     => ['school', 'university', 'college', 'academy', 'tuition', 'course', 'udemy', 'coursera', 'gems',
                                 'taaleem', 'nursery'],
         ];
+    }
+
+    /** Best-guess category from merchant/description keywords. */
+    public static function suggestCategory(string $text, string $kind): string
+    {
         $text = mb_strtolower($text);
-        foreach ($map as $category => $words) {
+        foreach (self::categoryRules($kind) as $category => $words) {
             foreach ($words as $w) {
                 if (preg_match('/(^|[^a-z])' . preg_quote($w, '/') . '($|[^a-z])/u', $text)) {
                     return $category;

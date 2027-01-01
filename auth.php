@@ -5,6 +5,7 @@ use App\Helpers\SecurityHelper;
 use App\Helpers\AuditHelper;
 use App\Helpers\MailHelper;
 use App\Helpers\Flash;
+use App\Helpers\UserStatus;
 
 Bootstrap::init();
 
@@ -72,8 +73,21 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         $emailStmt->execute([$email]);
         $failedEmailCount = (int) $emailStmt->fetchColumn();
 
+        // The per-email limit does not apply on an address this account signed in from before, so
+        // wrong guesses made elsewhere cannot lock the owner out. The other two limits still do.
+        $emailLimited = false;
+        if ($failedEmailCount > 50) {
+            $knownStmt = $pdo->prepare("SELECT 1 FROM login_attempts WHERE ip = ? AND email = ? AND success = 1 LIMIT 1");
+            $knownStmt->execute([$ip, $email]);
+            $emailLimited = !$knownStmt->fetchColumn();
+        }
+
         // This attempt is already counted, hence ">" (5 real tries allowed per email+IP, 20 per IP).
-        if ($failedPairCount > 5 || $failedIpCount > 20 || $failedEmailCount > 50) {
+        if ($failedPairCount > 5 || $failedIpCount > 20 || $emailLimited) {
+            // A refused attempt never tested a password, so it must not extend the lock-out
+            // (otherwise anyone could keep an account locked just by repeating requests).
+            $pdo->prepare("DELETE FROM login_attempts WHERE id = ?")->execute([$attemptId]);
+
             $blockedUser = $pdo->prepare("SELECT id, tenant_id FROM users WHERE email = ?");
             $blockedUser->execute([$email]);
             if ($blocked = $blockedUser->fetch()) {
@@ -84,7 +98,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         }
 
         // Real Database Logic
-        $stmt = $pdo->prepare("SELECT id, name, email, password, tenant_id, role, permission FROM users WHERE email = :email");
+        $stmt = $pdo->prepare("SELECT id, name, email, password, tenant_id, role, permission, "
+            . "(" . UserStatus::activeSql($pdo, 'users') . ") AS account_active FROM users WHERE email = :email");
         $stmt->execute(['email' => $email]);
         $user = $stmt->fetch();
 
@@ -93,7 +108,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         $dummyHash = '$2y$10$Hn5N6EMakIxjOOIAfOfgnOTrrAEuenzCoVtBx3rhUlYd6iz6oHTAK';
         $passwordOk = password_verify($password, $user ? $user['password'] : $dummyHash);
 
-        if ($user && $passwordOk) {
+        // A revoked account is answered exactly like a wrong password.
+        if ($user && $passwordOk && $user['account_active']) {
             // Replace the pre-recorded failed attempt with a successful one
             $pdo->prepare("DELETE FROM login_attempts WHERE id = ?")->execute([$attemptId]);
             $pdo->prepare("INSERT INTO login_attempts (ip, email, attempted_at, success) VALUES (?, ?, NOW(), 1)")
@@ -118,6 +134,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             }
 
             session_regenerate_id(true); // Prevent Session Fixation
+            // Left over from whoever used this browser session before; config.php reloads preferences.
+            unset($_SESSION['preferences'], $_SESSION['pw_change_fails'], $_SESSION['csrf_token']);
             $_SESSION['user_id']   = $user['id'];
             $_SESSION['user_name'] = $user['name'];
             $_SESSION['tenant_id'] = $user['tenant_id'];

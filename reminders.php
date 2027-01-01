@@ -6,6 +6,7 @@ use App\Helpers\SecurityHelper;
 use App\Helpers\Html;
 use App\Helpers\Flash;
 use App\Helpers\Layout;
+use App\Helpers\ReminderHelper;
 
 Bootstrap::init();
 
@@ -40,9 +41,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         }
     }
 
+    $recur_type = $_POST['recurrence_type'] ?? 'none';
+    $recur_type = in_array($recur_type, $allowed_recurrence, true) ? $recur_type : 'none';
+
     if ($_POST['action'] == 'add_reminder') {
-        $recur_type = in_array($_POST['recurrence_type'] ?? 'none', $allowed_recurrence, true) ? $_POST['recurrence_type'] : 'none';
-        $color = in_array($_POST['color'] ?? 'primary', $allowed_colors, true) ? $_POST['color'] : 'primary';
+        $color = $_POST['color'] ?? 'primary';
+        $color = in_array($color, $allowed_colors, true) ? $color : 'primary';
 
         $stmt = $pdo->prepare("INSERT INTO reminders (user_id, tenant_id, title, alert_date, recurrence_type, color) VALUES (?, ?, ?, ?, ?, ?)");
         $stmt->execute([$_SESSION['user_id'], $_SESSION['tenant_id'], $title, $date, $recur_type, $color]);
@@ -50,7 +54,6 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         Flash::redirect('reminders.php', 'success', 'Reminder Added');
     } elseif ($_POST['action'] == 'update_reminder') {
         $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
-        $recur_type = in_array($_POST['recurrence_type'] ?? 'none', $allowed_recurrence, true) ? $_POST['recurrence_type'] : 'none';
 
         if ($id) {
             $stmt = $pdo->prepare("UPDATE reminders SET title=?, alert_date=?, recurrence_type=? WHERE id=? AND tenant_id=?");
@@ -77,8 +80,8 @@ $reminders = $stmt->fetchAll();
 ?>
 
 
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <h1 class="h3 fw-bold mb-0">My Reminders</h1>
+<div class="d-flex flex-wrap gap-3 justify-content-between align-items-center mb-4">
+    <h1 class="h3 fw-bold mb-1">My Reminders</h1>
     <div class="d-flex gap-2">
         <a href="export_actions.php?action=export_reminders" class="btn btn-outline-secondary">
             <i class="fa-solid fa-file-csv me-1"></i> Export
@@ -98,7 +101,9 @@ $reminders = $stmt->fetchAll();
         </div>
         <h4>No reminders set</h4>
         <p class="text-muted">Stay on top of expiry dates, bills, and renewals.</p>
-        <button class="btn btn-primary mt-2" data-bs-toggle="modal" data-bs-target="#addReminderModal">Add Reminder</button>
+        <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
+            <button class="btn btn-primary mt-2" data-bs-toggle="modal" data-bs-target="#addReminderModal">Add Reminder</button>
+        <?php endif; ?>
     </div>
 <?php else: ?>
     <div class="row g-4">
@@ -114,46 +119,43 @@ $reminders = $stmt->fetchAll();
             $days_left  = floor($diff / (60 * 60 * 24));
 
             // Urgency Colors
-            $bg_gradient = "linear-gradient(45deg, #0dcaf0, #0aa2c0)"; // Default Info/Blue
+            $bg_gradient = "linear-gradient(45deg, #155e75, #0e7490)"; // Default Info/Blue
             if ($diff < 0) {
-                $bg_gradient = "linear-gradient(45deg, #6c757d, #495057)"; // Expired (Grey)
+                $bg_gradient = "linear-gradient(45deg, #495057, #343a40)"; // Expired (Grey)
                 $status_text = "Expired";
             } elseif ($days_left <= 7) {
-                $bg_gradient = "linear-gradient(45deg, #dc3545, #c82333)"; // Danger/Red
+                $bg_gradient = "linear-gradient(45deg, #b02a37, #9a1c2b)"; // Danger/Red
                 $status_text = "Expiring Soon";
             } elseif ($days_left <= 30) {
-                $bg_gradient = "linear-gradient(45deg, #ffc107, #e0a800)"; // Warning/Yellow
+                $bg_gradient = "linear-gradient(45deg, #92400e, #a84a08)"; // Warning/Yellow
                 $status_text = "Upcoming";
             } else {
-                $bg_gradient = "linear-gradient(45deg, #198754, #146c43)"; // Safe/Green
+                $bg_gradient = "linear-gradient(45deg, #146c43, #0f5132)"; // Safe/Green
                 $status_text = "Active";
             }
 
-            // Text color for yellow bg
-            $text_color = ($days_left <= 30 && $days_left > 7) ? 'text-dark' : 'text-white';
-            $badge_color = ($days_left <= 30 && $days_left > 7) ? 'bg-dark text-white' : 'bg-white text-dark';
             ?>
             <div class="col-md-6 col-lg-4">
-                <div class="card border-0 shadow-sm overflow-hidden h-100 <?php echo $text_color; ?>"
+                <div class="card border-0 shadow-sm overflow-hidden h-100 text-white"
                     style="background: <?php echo $bg_gradient; ?>; border-radius: 16px; min-height: 200px;">
                     <div class="card-body p-4 d-flex flex-column justify-content-between">
 
                         <div class="d-flex justify-content-between align-items-start">
                             <div>
-                                <span class="badge <?php echo $badge_color; ?> mb-2">
+                                <span class="badge text-bg-light mb-2">
                                     <?php echo $status_text; ?>
                                 </span>
                                 <h5 class="fw-bold mb-0">
                                     <?php echo htmlspecialchars($rem['title']); ?>
                                 </h5>
-                                <small class="opacity-75">
+                                <small>
                                     <?php echo htmlspecialchars($target_dt->setTimezone($uae_tz)->format('d M Y, h:i A')); ?>
                                 </small>
                             </div>
                             <div class="d-flex gap-2">
                                 <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
                                     <button type="button"
-                                        class="btn btn-sm btn-link <?php echo htmlspecialchars($text_color); ?> p-0 opacity-50 hover-100"
+                                        class="btn btn-icon btn-link text-white opacity-75 hover-100" title="Edit" aria-label="<?php echo Html::e('Edit ' . $rem['title']); ?>"
                                         data-onclick="editReminder" data-args="<?php echo Html::args(intval($rem['id']), $rem['title'], $target_dt->format('Y-m-d'), $target_dt->format('H:i'), $rem['recurrence_type']); ?>">
                                         <i class="fa-solid fa-pen"></i>
                                     </button>
@@ -163,12 +165,12 @@ $reminders = $stmt->fetchAll();
                                         <input type="hidden" name="action" value="delete_reminder">
                                         <input type="hidden" name="id" value="<?php echo intval($rem['id']); ?>">
                                         <button type="submit"
-                                            class="btn btn-sm btn-link <?php echo $text_color; ?> p-0 opacity-50 hover-100">
+                                            class="btn btn-icon btn-link text-white opacity-75 hover-100" title="Delete" aria-label="<?php echo Html::e('Delete ' . $rem['title']); ?>">
                                             <i class="fa-solid fa-trash"></i>
                                         </button>
                                     </form>
                                 <?php else: ?>
-                                    <i class="fa-solid fa-lock opacity-50 small" title="Read Only"></i>
+                                    <i class="fa-solid fa-lock opacity-50 small" title="Read Only" role="img" aria-label="Read only"></i>
                                 <?php endif; ?>
                             </div>
                         </div>
@@ -179,31 +181,32 @@ $reminders = $stmt->fetchAll();
                                     data-target="<?php echo $target * 1000; ?>">
                                     <div class="flex-fill border-end border-white border-opacity-10">
                                         <div class="h3 fw-bold mb-0 day-val">0</div>
-                                        <small class="x-small text-uppercase opacity-75" style="font-size: 0.7rem;">Days</small>
+                                        <small class="x-small text-uppercase" style="font-size: 0.7rem;">Days</small>
                                     </div>
                                     <div class="flex-fill border-end border-white border-opacity-10">
                                         <div class="h3 fw-bold mb-0 hour-val">00</div>
-                                        <small class="x-small text-uppercase opacity-75" style="font-size: 0.7rem;">Hours</small>
+                                        <small class="x-small text-uppercase" style="font-size: 0.7rem;">Hours</small>
                                     </div>
                                     <div class="flex-fill border-end border-white border-opacity-10">
                                         <div class="h3 fw-bold mb-0 min-val">00</div>
-                                        <small class="x-small text-uppercase opacity-75" style="font-size: 0.7rem;">Mins</small>
+                                        <small class="x-small text-uppercase" style="font-size: 0.7rem;">Mins</small>
                                     </div>
                                     <div class="flex-fill">
                                         <div class="h3 fw-bold mb-0 sec-val">00</div>
-                                        <small class="x-small text-uppercase opacity-75" style="font-size: 0.7rem;">Secs</small>
+                                        <small class="x-small text-uppercase" style="font-size: 0.7rem;">Secs</small>
                                     </div>
                                 </div>
                             <?php else: ?>
+                                <?php $days_ago = ReminderHelper::daysBetween($target_dt->format('Y-m-d'), (new DateTimeImmutable('now', $uae_tz))->format('Y-m-d')); ?>
                                 <div class="h4 fw-bold mb-0">Expired</div>
-                                <small class="opacity-75">
-                                    <?php echo abs($days_left); ?> days ago
+                                <small>
+                                    <?php echo $days_ago === 0 ? 'Earlier today' : $days_ago . ($days_ago === 1 ? ' day ago' : ' days ago'); ?>
                                 </small>
                             <?php endif; ?>
                         </div>
 
                         <?php if ($rem['recurrence_type'] != 'none'): ?>
-                            <div class="mt-3 small opacity-75">
+                            <div class="mt-3 small">
                                 <i class="fa-solid fa-repeat me-1"></i> Repeats:
                                 <?php echo Html::e(ucfirst($rem['recurrence_type'])); ?>
                             </div>
@@ -215,8 +218,9 @@ $reminders = $stmt->fetchAll();
     </div>
 <?php endif; ?>
 
+<?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
 <!-- Add Reminder Modal -->
-<div class="modal fade" id="addReminderModal" tabindex="-1">
+<div class="modal fade" id="addReminderModal" tabindex="-1" aria-labelledby="reminderModalTitle">
     <div class="modal-dialog">
         <div class="modal-content">
             <form method="POST" id="reminderForm">
@@ -225,7 +229,7 @@ $reminders = $stmt->fetchAll();
                 <input type="hidden" name="id" id="reminderId">
                 <div class="modal-header">
                     <h5 class="modal-title fw-bold" id="reminderModalTitle">Add Reminder</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <div class="mb-3">
@@ -260,6 +264,7 @@ $reminders = $stmt->fetchAll();
         </div>
     </div>
 </div>
+<?php endif; ?>
 
 <script nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>">
     // Live Countdown Logic — target is UTC ms (parsed as Asia/Dubai on server), Date.now() is always UTC
@@ -285,6 +290,7 @@ $reminders = $stmt->fetchAll();
         });
     }, 1000);
 
+    <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
     function editReminder(id, title, date, time, recurrence) {
         document.getElementById('formAction').value = 'update_reminder';
         document.getElementById('reminderId').value = id;
@@ -307,6 +313,7 @@ $reminders = $stmt->fetchAll();
         document.getElementById('reminderModalTitle').textContent = 'Add Reminder';
         document.getElementById('submitBtn').textContent = 'Add Reminder';
     });
+    <?php endif; ?>
 </script>
 
 <?php Layout::footer(); ?>

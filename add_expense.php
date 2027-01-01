@@ -7,8 +7,16 @@ use App\Helpers\Layout;
 use App\Helpers\Html;
 use App\Helpers\Categories;
 use App\Helpers\ExpensePresets;
+use App\Helpers\CategorySuggester;
+use App\Helpers\Flash;
+use App\Helpers\LeanSync;
+use App\Helpers\SubscriptionHelper;
 
 Bootstrap::init();
+
+if (($_SESSION['permission'] ?? 'edit') === 'read_only') {
+    Flash::redirect('monthly_expenses.php', 'error', 'You have read-only access, so you cannot add expenses.');
+}
 
 try {
     $stmt = $pdo->prepare("SELECT id, bank_name, card_name, card_type, tier, cashback_struct, is_default FROM cards WHERE tenant_id = :tenant_id ORDER BY is_default DESC, created_at DESC");
@@ -29,18 +37,11 @@ try {
 
 $tenant_id = $_SESSION['tenant_id'] ?? null;
 $family_members = [];
-$family_admin_id = null;
 if ($tenant_id) {
     try {
         $stmt = $pdo->prepare("SELECT id, name, role FROM users WHERE tenant_id = ? ORDER BY role DESC, name ASC");
         $stmt->execute([$tenant_id]);
         $family_members = $stmt->fetchAll();
-        foreach ($family_members as $member) {
-            if ($member['role'] === 'family_admin') {
-                $family_admin_id = $member['id'];
-                break;
-            }
-        }
     } catch (PDOException $e) {
         $family_members = [];
     }
@@ -73,9 +74,22 @@ if (isset($_GET['date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['date'])) 
 // Saved spends: suggestions for the description field, autofilling the category
 $preset_form = ExpensePresets::forForm(ExpensePresets::forTenant($pdo, (int) $_SESSION['tenant_id']));
 
+// Category suggestions while typing: this family's own history, then the keyword rules
+$category_history = CategorySuggester::forTenant($pdo, (int) $_SESSION['tenant_id']);
+
+// Billing cycle per existing subscription, so another payment of it does not reset the cycle
+$cycle_ready = SubscriptionHelper::hasExpenseColumn($pdo, 'billing_cycle');
+$sub_cycles = [];
+if ($cycle_ready) {
+    foreach (SubscriptionHelper::load($pdo, (int) $_SESSION['tenant_id'], date('Y-m-d')) as $sub) {
+        $sub_cycles[SubscriptionHelper::key($sub['description'])] = $sub['cycle'];
+    }
+}
+
 Layout::header();
 Layout::sidebar();
 ?>
+<link rel="stylesheet" href="<?php echo BASE_URL; ?>assets/css/expenses.css?v=<?php echo (int) @filemtime(__DIR__ . '/assets/css/expenses.css'); ?>">
 
 <div class="d-flex justify-content-between align-items-center mb-4">
     <h1 class="h3 fw-bold mb-0">Record Expenses</h1>
@@ -90,16 +104,28 @@ $saved_count  = isset($_GET['added']) ? intval($_GET['added']) : 0;
 $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&year=' . ($pre_year ?? date('Y'));
 ?>
 
-<form action="expense_actions.php" method="POST" id="bulkExpenseForm" novalidate>
+<form action="expense_actions.php" method="POST" id="bulkExpenseForm" class="exp-form exp-add-form<?php echo $pre_subscription ? ' more-open' : ''; ?>" novalidate>
     <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
     <input type="hidden" name="action" value="add_expense">
     <input type="hidden" name="month" value="<?php echo intval($pre_month ?? date('n')); ?>">
     <input type="hidden" name="year"  value="<?php echo intval($pre_year  ?? date('Y')); ?>">
 
+    <!-- Phones only: everything that usually keeps its default is behind this button -->
+    <div class="exp-more-wrap d-md-none mb-3">
+        <button type="button" class="exp-more-toggle" id="moreToggle" data-onclick="toggleMore"
+            aria-controls="sharedPanel" aria-expanded="<?php echo $pre_subscription ? 'true' : 'false'; ?>">
+            <span>
+                <span class="fw-bold d-block">More options</span>
+                <span class="small text-muted" id="moreSummary"></span>
+            </span>
+            <i class="fa-solid fa-chevron-down exp-chevron" aria-hidden="true"></i>
+        </button>
+    </div>
+
     <!-- Shared Settings Panel -->
-    <div class="glass-panel p-4 mb-3">
+    <div class="glass-panel p-4 mb-3 exp-shared-panel exp-more" id="sharedPanel">
         <h6 class="fw-bold text-muted text-uppercase small mb-1">Shared Settings</h6>
-        <p class="text-muted x-small mb-3">
+        <p class="text-muted x-small mb-3 d-none d-md-block">
             These apply to every row. Date and Card are per-row below — set the defaults here, then override any row individually.
         </p>
 
@@ -143,7 +169,7 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
                 <select name="spent_by_user_id" id="spentByUser" class="form-select" data-onchange="updateSplitPreview">
                     <?php foreach ($family_members as $member): ?>
                         <option value="<?php echo (int) $member['id']; ?>"
-                            <?php echo $member['id'] == $family_admin_id ? 'selected' : ''; ?>>
+                            <?php echo (int) $member['id'] === (int) $_SESSION['user_id'] ? 'selected' : ''; ?>>
                             <?php echo htmlspecialchars($member['name']); ?>
                             <?php echo $member['role'] === 'family_admin' ? '(Admin)' : ''; ?>
                         </option>
@@ -155,10 +181,10 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
             <div class="col-12" id="exchangeRateDiv" style="display:none;">
                 <div class="alert alert-info py-2 px-3 border-0 d-flex align-items-center gap-3">
                     <label class="form-label mb-0 small fw-bold text-nowrap" for="exchangeRateInput">
-                        1 Foreign = ? AED
+                        1 <span class="currency-code">AED</span> = ? AED
                     </label>
-                    <input type="number" name="exchange_rate" id="exchangeRateInput"
-                        class="form-control form-control-sm" placeholder="e.g. 3.67" step="0.001" value="1.00">
+                    <input type="number" name="exchange_rate" id="exchangeRateInput" inputmode="decimal"
+                        class="form-control form-control-sm" placeholder="Leave empty for today's market rate" step="any" value="1.00">
                 </div>
             </div>
 
@@ -231,14 +257,14 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
                                         <input type="number" name="split_amounts[<?php echo (int) $member['id']; ?>]"
                                             class="form-control form-control-sm split-amount" style="max-width:120px; display:none;"
                                             data-user="<?php echo (int) $member['id']; ?>" disabled
-                                            step="0.01" min="0" placeholder="0.00"
+                                            step="0.01" min="0" placeholder="0.00" inputmode="decimal"
                                             aria-label="<?php echo Html::e('Share for ' . $member['name']); ?>"
                                             data-oninput="updateSplitPreview">
                                     </div>
                                 </div>
                             <?php endforeach; ?>
                         </div>
-                        <div class="small text-muted mt-2" id="splitHint"></div>
+                        <div class="small text-muted mt-2" id="splitHint" aria-live="polite"></div>
                     </div>
                 </div>
             </div>
@@ -247,8 +273,8 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
     </div>
 
     <!-- Expense Rows -->
-    <div class="glass-panel p-4 mb-3">
-        <div class="d-flex justify-content-between align-items-center mb-3">
+    <div class="glass-panel p-3 p-md-4 mb-3 exp-rows-panel">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
             <h6 class="fw-bold text-muted text-uppercase small mb-0">
                 Expenses
                 <a href="expense_presets.php" class="text-decoration-none text-primary text-capitalize fw-normal ms-2 small"
@@ -257,8 +283,8 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
                 </a>
             </h6>
             <div class="d-flex align-items-center gap-3">
-                <span class="text-muted small">Total: <strong id="grandTotal" class="text-success">0.00</strong></span>
-                <button type="button" class="btn btn-sm btn-outline-success" data-onclick="addRow">
+                <span class="text-muted small">Total: <span class="currency-code">AED</span> <strong id="grandTotal" class="text-success blur-sensitive">0.00</strong></span>
+                <button type="button" class="btn btn-sm btn-outline-success d-none d-md-inline-block" data-onclick="addRow">
                     <i class="fa-solid fa-plus me-1"></i> Add Row
                 </button>
             </div>
@@ -272,7 +298,7 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
         <?php echo $preset_form['datalist']; ?>
     </div>
 
-    <div class="d-grid">
+    <div class="d-grid exp-save">
         <button type="submit" class="btn btn-success py-3 fw-bold" id="submitBtn">
             <i class="fa-solid fa-floppy-disk me-2"></i>
             Save <span id="rowCount">1</span> Expense(s)
@@ -283,44 +309,47 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
 <!-- Row Template (hidden) -->
 <template id="rowTemplate">
     <div class="expense-row border rounded-3 p-3 mb-2 position-relative">
-        <button type="button" class="btn btn-sm btn-link text-danger remove-row position-absolute top-0 end-0 p-2"
-            data-onclick="removeRow" data-args="<?php echo Html::args('$this'); ?>" title="Remove">
+        <button type="button" class="btn btn-sm btn-link text-danger remove-row exp-icon-btn position-absolute top-0 end-0" style="z-index: 2;"
+            data-onclick="removeRow" data-args="<?php echo Html::args('$this'); ?>" title="Remove" aria-label="Remove this row">
             <i class="fa-solid fa-xmark"></i>
         </button>
 
         <div class="row g-2 align-items-start">
             <!-- Per-row Date -->
-            <div class="col-md-2 col-6">
+            <div class="col-md-2 col-6 row-date-col exp-row-own">
                 <input type="date" name="expenses[IDX][date]" class="form-control form-control-sm row-date"
-                    required title="Expense date">
+                    required title="Expense date" aria-label="Date">
             </div>
             <!-- Description -->
-            <div class="col-md-3 col-6">
-                <input type="text" name="expenses[IDX][description]" class="form-control form-control-sm row-desc"
+            <div class="col-md-3 col-12 row-desc-col">
+                <input type="text" name="expenses[IDX][description]" aria-label="Description" class="form-control form-control-sm row-desc"
                     placeholder="Description *" required autofocus autocomplete="off" list="expensePresetList"
                     data-oninput="applyPreset" data-args="<?php echo Html::args('$this'); ?>">
             </div>
             <!-- Amount -->
-            <div class="col-md-2 col-6">
+            <div class="col-md-2 col-12 row-amount-col">
                 <div class="input-group input-group-sm">
-                    <span class="input-group-text text-muted small px-2">AED</span>
-                    <input type="number" name="expenses[IDX][amount]" class="form-control row-amount"
+                    <span class="input-group-text text-muted small px-2 currency-code">AED</span>
+                    <input type="number" name="expenses[IDX][amount]" class="form-control row-amount" inputmode="decimal" aria-label="Amount"
                         placeholder="0.00" step="0.01" min="0.01" required
                         data-oninput="onRowAmountInput">
                 </div>
             </div>
             <!-- Category -->
-            <div class="col-md-2 col-6">
-                <select name="expenses[IDX][category]" class="form-select form-select-sm row-category" required
+            <div class="col-md-2 col-12 row-category-col">
+                <select name="expenses[IDX][category]" class="form-select form-select-sm row-category" required aria-label="Category"
                     data-onchange="onCategoryChange" data-args="<?php echo Html::args('$this'); ?>">
                     <option value="" disabled selected>Category *</option>
                     <?php echo Categories::expenseOptions(); ?>
                 </select>
+                <span class="exp-suggested row-suggested" style="display:none">
+                    <i class="fa-solid fa-wand-magic-sparkles me-1" aria-hidden="true"></i>suggested
+                </span>
             </div>
             <!-- Per-row Card -->
-            <div class="col-md-3 col-6 row-card-wrap">
+            <div class="col-md-3 col-6 row-card-wrap exp-row-own">
                 <select name="expenses[IDX][card_id]" class="form-select form-select-sm row-card"
-                    data-onchange="calcRowReward" data-args="<?php echo Html::args('$this'); ?>" title="Card used">
+                    data-onchange="calcRowReward" data-args="<?php echo Html::args('$this'); ?>" title="Card used" aria-label="Card used">
                     <option value="" disabled selected>-- Card --</option>
                     <?php foreach ($cards as $card): ?>
                         <option value="<?php echo (int) $card['id']; ?>">
@@ -332,19 +361,26 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
                 </select>
             </div>
             <!-- Tags + flags -->
-            <div class="col-12 d-flex flex-wrap gap-3 align-items-center mt-1">
-                <input type="text" name="expenses[IDX][tags]" class="form-control form-control-sm"
+            <div class="col-12 d-flex flex-wrap gap-3 align-items-center mt-1 row-extra">
+                <input type="text" name="expenses[IDX][tags]" class="form-control form-control-sm exp-more" aria-label="Tags"
                     placeholder="Tags (optional)" style="max-width:220px">
-                <div class="form-check mb-0">
-                    <input class="form-check-input" type="checkbox" name="expenses[IDX][is_fixed]" value="1">
-                    <label class="form-check-label small">Fixed Cost</label>
+                <div class="form-check mb-0 exp-more">
+                    <input class="form-check-input" type="checkbox" name="expenses[IDX][is_fixed]" id="rowFixedIDX" value="1">
+                    <label class="form-check-label small" for="rowFixedIDX">Fixed Cost</label>
                 </div>
-                <div class="form-check mb-0">
-                    <input class="form-check-input" type="checkbox" name="expenses[IDX][is_subscription]" value="1"<?php echo $pre_subscription ? ' checked' : ''; ?>>
-                    <label class="form-check-label small">Subscription</label>
+                <div class="form-check mb-0 exp-more">
+                    <input class="form-check-input row-sub" type="checkbox" name="expenses[IDX][is_subscription]" id="rowSubIDX" value="1"
+                        data-onchange="toggleRowCycle" data-args="<?php echo Html::args('$this'); ?>"<?php echo $pre_subscription ? ' checked' : ''; ?>>
+                    <label class="form-check-label small" for="rowSubIDX">Subscription</label>
                 </div>
+                <?php if ($cycle_ready): ?>
+                <select name="expenses[IDX][billing_cycle]" class="form-select form-select-sm row-cycle exp-more" aria-label="Billing cycle"
+                    data-onchange="onCycleChange" data-args="<?php echo Html::args('$this'); ?>" style="max-width:140px; display:none;">
+                    <?php echo SubscriptionHelper::cycleOptions(); ?>
+                </select>
+                <?php endif; ?>
                 <span class="row-cashback badge bg-success-subtle text-success ms-auto" style="display:none">
-                    <i class="fa-solid fa-gift me-1"></i><span class="cashback-value">0.00</span> cashback
+                    <i class="fa-solid fa-gift me-1"></i><span class="cashback-value blur-sensitive">0.00</span>&nbsp;cashback
                 </span>
                 <input type="hidden" name="expenses[IDX][cashback_earned]" class="row-cashback-input" value="0">
             </div>
@@ -355,25 +391,139 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
 <script nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>">
     const myCards = <?php echo Html::json($cards); ?>;
     const presetCategories = <?php echo Html::json((object) $preset_form['map']); ?>;
+    const categoryHistory = <?php echo Html::json(['descriptions' => (object) $category_history['descriptions'], 'words' => (object) $category_history['words']]); ?>;
+    const categoryRules = <?php echo Html::json(LeanSync::categoryRules('expense')); ?>;
+    const categoryStopwords = <?php echo Html::json(CategorySuggester::STOPWORDS); ?>;
+    const subscriptionCycles = <?php echo Html::json((object) $sub_cycles); ?>;
+    const currentUserId = <?php echo Html::json((string) (int) $_SESSION['user_id']); ?>;
+    const defaultCardId = <?php echo Html::json((string) $default_card_id); ?>;
+    const expenseForm = document.getElementById('bulkExpenseForm');
     let rowIndex = 0;
 
-    // Description matches a saved spend → fill in its category (and refresh cashback),
-    // but only while the category is still blank or was itself autofilled (never over a manual pick)
-    function applyPreset(descEl) {
-        const category = presetCategories[(descEl.value || '').trim().toLowerCase()];
-        if (!category) return;
-        const select = descEl.closest('.expense-row')?.querySelector('.row-category');
-        if (select && select.value !== category && (select.value === '' || select.dataset.presetFilled === '1')) {
-            select.value = category;
-            select.dataset.presetFilled = '1';
-            calcRowReward(select);
+    const lookup = (map, key) => Object.prototype.hasOwnProperty.call(map, key) ? map[key] : '';
+
+    // Same steps as CategorySuggester (PHP): this family's history for the description, then for the
+    // merchant word, then the keyword rules of LeanSync::suggestCategory()
+    function suggestCategory(text) {
+        const lower = text.toLowerCase();
+        const words = lower.replace(/[^\p{L}\p{M}\p{N}&]+/gu, ' ').split(' ').filter(w => w && !/^\p{N}+$/u.test(w));
+        const merchant = words.find(w => [...w].length >= 3 && !categoryStopwords.includes(w)) || '';
+        const known = lookup(categoryHistory.descriptions, words.join(' ')) || (merchant && lookup(categoryHistory.words, merchant));
+        if (known) return known;
+        for (const [category, keywords] of Object.entries(categoryRules)) {
+            for (const keyword of keywords) {
+                const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                if (new RegExp('(^|[^a-z])' + escaped + '($|[^a-z])', 'u').test(lower)) return category;
+            }
         }
+        return '';
     }
 
-    // A manual category pick wins over later autofills
+    function setSuggested(select, on) {
+        if (on) select.dataset.presetFilled = '1'; else delete select.dataset.presetFilled;
+        select.closest('.expense-row').querySelector('.row-suggested').style.display = on ? '' : 'none';
+    }
+
+    // Description typed: fill in the category of a saved spend or a suggestion (and refresh cashback),
+    // but only while the category is blank or was itself suggested (never over a manual pick)
+    function applyPreset(descEl) {
+        const row = descEl.closest('.expense-row');
+        const select = row.querySelector('.row-category');
+        const key = (descEl.value || '').trim().toLowerCase();
+
+        const cycle = row.querySelector('.row-cycle');
+        if (cycle && !cycle.dataset.chosen) cycle.value = lookup(subscriptionCycles, key) || 'monthly';
+
+        if (select.value !== '' && select.dataset.presetFilled !== '1') return;
+        const category = lookup(presetCategories, key) || suggestCategory(descEl.value || '');
+        if (select.value !== category) {
+            select.value = category;
+            if (category) clearError(select);
+            calcRowReward(select);
+        }
+        setSuggested(select, category !== '');
+    }
+
+    // A manual category pick wins over later suggestions
     function onCategoryChange(el) {
-        delete el.dataset.presetFilled;
+        setSuggested(el, false);
         calcRowReward(el);
+    }
+
+    // Billing cycle: only for subscriptions; a manual choice is kept when the description changes
+    function toggleRowCycle(box) {
+        const cycle = box.closest('.expense-row').querySelector('.row-cycle');
+        if (cycle) cycle.style.display = box.checked ? '' : 'none';
+    }
+
+    function onCycleChange(el) {
+        el.dataset.chosen = '1';
+    }
+
+    // ---- Phones: "More options" ----
+    function setMore(open) {
+        expenseForm.classList.toggle('more-open', open);
+        document.getElementById('moreToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+
+    function toggleMore() {
+        setMore(!expenseForm.classList.contains('more-open'));
+    }
+
+    // One line with the values that are hidden, e.g. "Today, default card, you"
+    function updateSummary() {
+        const parts = [];
+        const date = document.getElementById('defaultDate').value;
+        const now = new Date();
+        const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+        parts.push(!date ? 'No date' : date === today ? 'Today'
+            : new Date(date + 'T00:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }));
+        if (isCardMethod()) {
+            const card = document.getElementById('defaultCardSelect');
+            parts.push(!card.value ? 'no card chosen' : card.value === defaultCardId ? 'default card'
+                : (myCards.find(c => String(c.id) === card.value)?.card_name || 'card'));
+        } else {
+            parts.push('cash');
+        }
+        const person = document.getElementById('spentByUser');
+        parts.push(person.value === currentUserId ? 'you' : (person.selectedOptions[0]?.textContent.trim().replace(/\s+/g, ' ') || 'you'));
+        const currency = document.getElementById('currencySelect').value;
+        if (currency !== 'AED') parts.push(currency);
+        if (splitOn()) parts.push('split with family');
+        document.getElementById('moreSummary').textContent = parts.join(', ');
+    }
+
+    // Phones hide a single row's own date and card, because the shared ones apply. They stay visible with
+    // several rows, or when the one that is left has a date or card of its own.
+    function updateRowMode() {
+        const rows = document.querySelectorAll('.expense-row');
+        const row = rows[0];
+        const own = row && (row.querySelector('.row-date').value !== document.getElementById('defaultDate').value
+            || (isCardMethod() && row.querySelector('.row-card').value !== document.getElementById('defaultCardSelect').value));
+        expenseForm.classList.toggle('multi-rows', rows.length > 1 || !!own);
+    }
+
+    // ---- Field errors ----
+    function clearError(el) {
+        el.classList.remove('is-invalid');
+        el.removeAttribute('aria-invalid');
+        el.removeAttribute('aria-describedby');
+        document.getElementById(el.dataset.errorId || '')?.remove();
+        delete el.dataset.errorId;
+    }
+
+    let errorCount = 0;
+    function showError(el, message) {
+        clearError(el);
+        const text = document.createElement('div');
+        text.className = 'text-danger small mt-1 field-error';
+        text.id = 'fieldError' + (++errorCount);
+        text.textContent = message;
+        (el.closest('.input-group') || el).insertAdjacentElement('afterend', text);
+        el.classList.add('is-invalid');
+        el.setAttribute('aria-invalid', 'true');
+        el.setAttribute('aria-describedby', text.id);
+        el.dataset.errorId = text.id;
     }
 
     // Amount field: refresh the grand total and this row's cashback
@@ -388,13 +538,17 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
 
     function addRow() {
         const template = document.getElementById('rowTemplate');
+        const currency = document.getElementById('currencySelect').value;
         const clone = template.content.cloneNode(true);
 
         // Replace IDX placeholder with real index
-        clone.querySelectorAll('[name]').forEach(el => {
-            el.name = el.name.replace('IDX', rowIndex);
+        clone.querySelectorAll('[name], [id], [for]').forEach(el => {
+            ['name', 'id', 'for'].forEach(attr => {
+                if (el.hasAttribute(attr)) el.setAttribute(attr, el.getAttribute(attr).replace('IDX', rowIndex));
+            });
         });
 
+        clone.querySelectorAll('.currency-code').forEach(el => { el.textContent = currency; });
         document.getElementById('expenseRows').appendChild(clone);
         rowIndex++;
         updateRowCount();
@@ -410,6 +564,8 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
         if (cardEl) cardEl.value = document.getElementById('defaultCardSelect').value || '';
 
         applyMethodToRow(last);
+        toggleRowCycle(last.querySelector('.row-sub'));
+        updateRowMode();
 
         // Focus the description field of the new row (and keep it on screen)
         const desc = last.querySelector('.row-desc');
@@ -425,6 +581,7 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
         btn.closest('.expense-row').remove();
         updateTotal();
         updateRowCount();
+        updateRowMode();
     }
 
     function updateRowCount() {
@@ -566,22 +723,26 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
         calcRowReward(cardEl);
     }
 
-    // Changing the default card seeds only rows still left blank
+    // Changing the default card updates rows that are blank or still on the previous default
+    let prevDefaultCard = document.getElementById('defaultCardSelect')?.value || '';
     document.getElementById('defaultCardSelect')?.addEventListener('change', function () {
         document.querySelectorAll('.expense-row').forEach(row => {
             const cardEl = row.querySelector('.row-card');
-            if (cardEl && !cardEl.value) {
+            if (cardEl && (!cardEl.value || cardEl.value === prevDefaultCard)) {
                 cardEl.value = this.value || '';
                 calcRowReward(cardEl);
             }
         });
+        prevDefaultCard = this.value || '';
     });
 
-    // Changing the default date seeds only rows still on the previous default
+    // Changing the default date updates rows that are blank or still on the previous default
+    let prevDefaultDate = document.getElementById('defaultDate')?.value || '';
     document.getElementById('defaultDate')?.addEventListener('change', function () {
         document.querySelectorAll('.row-date').forEach(dateEl => {
-            if (!dateEl.value) dateEl.value = this.value;
+            if (!dateEl.value || dateEl.value === prevDefaultDate) dateEl.value = this.value;
         });
+        prevDefaultDate = this.value;
     });
 
     function toggleCardSelect(showCard) {
@@ -592,68 +753,100 @@ $monthly_url  = 'monthly_expenses.php?month=' . ($pre_month ?? date('n')) . '&ye
 
     function toggleExchangeRate() {
         const currency = document.getElementById('currencySelect').value;
+        document.querySelectorAll('.currency-code').forEach(el => { el.textContent = currency; });
         const div = document.getElementById('exchangeRateDiv');
         const rateInput = document.getElementById('exchangeRateInput');
         if (currency !== 'AED') {
             div.style.display = 'block';
-            if (currency === 'USD') rateInput.value = 3.67;
-            else if (currency === 'INR') rateInput.value = 0.0417;
-            else if (currency === 'EUR') rateInput.value = 4.00;
-            else if (currency === 'GBP') rateInput.value = 4.70;
+            rateInput.value = ''; // empty = the server applies the current market rate
         } else {
             div.style.display = 'none';
             rateInput.value = 1.00;
         }
     }
 
-    // Validate rows before submit: each complete row needs date (and a card when paying by card)
-    document.getElementById('bulkExpenseForm').addEventListener('submit', function(e) {
-        const rows = document.querySelectorAll('.expense-row');
-        let anyComplete = false;
-        let missing = false;
-        rows.forEach(row => {
-            const desc = row.querySelector('input[type="text"]')?.value.trim();
-            const amt  = parseFloat(row.querySelector('.row-amount')?.value) || 0;
-            const cat  = row.querySelector('.row-category')?.value;
-            const date = row.querySelector('.row-date')?.value;
-            const card = row.querySelector('.row-card')?.value;
+    // Check every started row before submit. Problems are shown next to their fields, in page order,
+    // and the first one gets the focus ("More options" opens when it is in there).
+    expenseForm.addEventListener('submit', function (e) {
+        expenseForm.querySelectorAll('.is-invalid').forEach(clearError);
+        const errors = []; // [field, message]
+        const rows = Array.from(document.querySelectorAll('.expense-row'));
+        const amountOf = row => parseFloat(row.querySelector('.row-amount').value) || 0;
+        const started = rows.filter(row => row.querySelector('.row-desc').value.trim() || amountOf(row) !== 0);
+        const ownFields = expenseForm.classList.contains('multi-rows') || window.matchMedia('(min-width: 768px)').matches;
 
-            const complete = desc && amt > 0 && cat;
-            if (complete) {
-                anyComplete = true;
-                if (!date) missing = true;
-                if (isCardMethod() && !card) missing = true;
+        // Nothing filled in at all: ask for the first row
+        (started.length ? started : rows.slice(0, 1)).forEach(row => {
+            const date = row.querySelector('.row-date');
+            const desc = row.querySelector('.row-desc');
+            const amount = row.querySelector('.row-amount');
+            const category = row.querySelector('.row-category');
+            const card = row.querySelector('.row-card');
+            if (amountOf(row) <= 0) errors.push([amount, 'Enter an amount above zero.']);
+            if (!desc.value.trim()) errors.push([desc, 'Enter a description.']);
+            if (!category.value) errors.push([category, 'Choose a category.']);
+            // On phones a single row uses the shared date and card, so the problem is shown there
+            if (!date.value) errors.push([ownFields ? date : document.getElementById('defaultDate'), 'Choose a date.']);
+            if (isCardMethod() && !card.value) {
+                errors.push([ownFields ? card : document.getElementById('defaultCardSelect'), 'Choose a card, or pay by cash.']);
             }
         });
-        if (!anyComplete) {
-            e.preventDefault();
-            alert('Please fill in at least one complete expense row (description, amount, category).');
-            return;
+
+        const rate = document.getElementById('exchangeRateInput');
+        if (document.getElementById('currencySelect').value !== 'AED' && rate.value !== '' && !(parseFloat(rate.value) > 0)) {
+            errors.push([rate, 'Enter a rate above zero, or leave it empty.']);
         }
-        if (missing) {
-            e.preventDefault();
-            alert('Every expense row needs a date' + (isCardMethod() ? ' and a card' : '') + '.');
-            return;
-        }
+        errors.forEach(([field, message]) => showError(field, message));
+
+        // Split problems are explained in the split hint below the members
         if (splitOn()) {
+            const users = document.querySelectorAll('.split-user');
             if (selectedSplitUsers().length === 0) {
-                e.preventDefault();
-                alert('Tick at least one family member to split with.');
-                return;
-            }
-            if (splitCustom()) {
+                errors.push([users[0]]);
+            } else if (splitCustom()) {
                 const sum = customSplitSum();
-                const bad = completeRowAmounts().some(a => Math.abs(Math.round(a * 100) - Math.round(sum * 100)) > 1);
-                if (bad) {
-                    e.preventDefault();
-                    alert('Custom split amounts must add up to the expense amount (' + sum.toFixed(2) + ' assigned so far).');
+                if (completeRowAmounts().some(a => Math.abs(Math.round(a * 100) - Math.round(sum * 100)) > 1)) {
+                    errors.push([document.querySelector('.split-amount:not([disabled])')]);
                 }
             }
+            updateSplitPreview();
         }
+
+        if (errors.length) {
+            e.preventDefault();
+            const first = errors[0][0];
+            first.classList.add('is-invalid');
+            if (errors.some(([field]) => field.closest('.exp-more'))) setMore(true);
+            first.focus();
+            first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+    });
+
+    expenseForm.addEventListener('input', e => {
+        if (e.target.classList.contains('is-invalid')) clearError(e.target);
+    });
+    expenseForm.addEventListener('change', e => {
+        if (e.target.classList.contains('is-invalid')) clearError(e.target);
+        updateRowMode();
+        updateSummary();
     });
 
     // Init: start with one row
     addRow();
+    updateSummary();
+
+    // Quick command ("add expense 50 lunch") passes the amount and description in the URL
+    const prefill = <?php echo Html::json([
+        'amount'      => is_numeric($_GET['amount'] ?? null) ? (string) $_GET['amount'] : '',
+        'description' => is_string($_GET['description'] ?? null) ? $_GET['description'] : '',
+    ]); ?>;
+    if (prefill.amount || prefill.description) {
+        const firstRow = document.querySelector('.expense-row');
+        firstRow.querySelector('.row-amount').value = prefill.amount;
+        firstRow.querySelector('.row-desc').value = prefill.description;
+        applyPreset(firstRow.querySelector('.row-desc'));
+        updateTotal();
+    }
 </script>
 
 <!-- "Add another?" modal -->

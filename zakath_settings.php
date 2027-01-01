@@ -112,7 +112,7 @@ $hawl   = ZakathHelper::hawl($settings['hawl_start_date']);
 
 function zsFmtDateTime(?string $dt): string
 {
-    return $dt ? date('M d, Y H:i', strtotime($dt)) : 'never';
+    return $dt ? date('d M Y H:i', strtotime($dt)) : 'never';
 }
 
 $disabled = $can_edit ? '' : 'disabled';
@@ -126,7 +126,7 @@ Layout::sidebar();
         <a href="zakath_tracker.php" class="btn btn-sm btn-light rounded-pill px-3 shadow-sm mb-2 hover-lift">
             <i class="fa-solid fa-arrow-left me-1"></i> Back to Tracker
         </a>
-        <h1 class="h3 fw-bold mb-1 text-dark">Zakath Settings</h1>
+        <h1 class="h3 fw-bold mb-1 text-body">Zakath Settings</h1>
         <p class="text-muted mb-0">Nisab basis, your hawl (lunar year) start date and gold/silver prices</p>
     </div>
 
@@ -150,14 +150,14 @@ Layout::sidebar();
                 <input type="hidden" name="action" value="save_settings">
 
                 <!-- Nisab basis -->
-                <h5 class="fw-bold mb-2 text-dark"><i class="fa-solid fa-scale-balanced me-2 text-primary"></i>Nisab basis</h5>
+                <h5 class="fw-bold mb-2 text-body"><i class="fa-solid fa-scale-balanced me-2 text-primary"></i>Nisab basis</h5>
                 <p class="text-muted small mb-3">
                     The nisab is the minimum wealth on which Zakath is due. The silver nisab is much lower than
                     the gold one, so more people pay — many scholars prefer it as the safer choice for the poor.
                 </p>
                 <div class="d-flex flex-column gap-2 mb-4">
                     <?php foreach (['silver' => 'Silver (recommended — safer for the poor)', 'gold' => 'Gold'] as $val => $label): ?>
-                        <div class="form-check p-3 bg-light rounded-4 border border-light ps-5">
+                        <div class="form-check p-3 bg-body-tertiary rounded-4 border ps-5">
                             <input class="form-check-input" type="radio" name="nisab_basis" id="basis_<?php echo $val; ?>" value="<?php echo $val; ?>"
                                 <?php echo $settings['nisab_basis'] === $val ? 'checked' : ''; ?> <?php echo $disabled; ?>>
                             <label class="form-check-label fw-semibold" for="basis_<?php echo $val; ?>"><?php echo Html::e($label); ?></label>
@@ -168,7 +168,7 @@ Layout::sidebar();
                 <div class="row g-3 mb-4">
                     <div class="col-md-6">
                         <label for="goldGrams" class="form-label fw-bold text-muted small">Gold nisab (grams)</label>
-                        <input type="number" step="0.001" min="<?php echo ZakathHelper::GOLD_GRAMS_RANGE[0]; ?>" max="<?php echo ZakathHelper::GOLD_GRAMS_RANGE[1]; ?>"
+                        <input type="number" inputmode="decimal" step="0.001" min="<?php echo ZakathHelper::GOLD_GRAMS_RANGE[0]; ?>" max="<?php echo ZakathHelper::GOLD_GRAMS_RANGE[1]; ?>"
                             name="gold_grams" id="goldGrams" class="form-control rounded-pill px-3" list="goldPresets"
                             value="<?php echo Html::e(rtrim(rtrim(number_format($settings['gold_grams'], 3, '.', ''), '0'), '.')); ?>" required <?php echo $disabled; ?>>
                         <datalist id="goldPresets">
@@ -180,7 +180,7 @@ Layout::sidebar();
                     </div>
                     <div class="col-md-6">
                         <label for="silverGrams" class="form-label fw-bold text-muted small">Silver nisab (grams)</label>
-                        <input type="number" step="0.001" min="<?php echo ZakathHelper::SILVER_GRAMS_RANGE[0]; ?>" max="<?php echo ZakathHelper::SILVER_GRAMS_RANGE[1]; ?>"
+                        <input type="number" inputmode="decimal" step="0.001" min="<?php echo ZakathHelper::SILVER_GRAMS_RANGE[0]; ?>" max="<?php echo ZakathHelper::SILVER_GRAMS_RANGE[1]; ?>"
                             name="silver_grams" id="silverGrams" class="form-control rounded-pill px-3" list="silverPresets"
                             value="<?php echo Html::e(rtrim(rtrim(number_format($settings['silver_grams'], 3, '.', ''), '0'), '.')); ?>" required <?php echo $disabled; ?>>
                         <datalist id="silverPresets">
@@ -193,7 +193,7 @@ Layout::sidebar();
                 </div>
 
                 <!-- Hawl -->
-                <h5 class="fw-bold mb-2 text-dark"><i class="fa-solid fa-moon me-2 text-primary"></i>Hawl (Zakath year)</h5>
+                <h5 class="fw-bold mb-2 text-body"><i class="fa-solid fa-moon me-2 text-primary"></i>Hawl (Zakath year)</h5>
                 <p class="text-muted small mb-2">
                     The date your family's wealth first reached the nisab. Zakath falls due every lunar year
                     (on the Hijri anniversary of this date); we'll email reminders 30 days, 7 days and on the day.
@@ -206,7 +206,7 @@ Layout::sidebar();
                 </div>
 
                 <!-- Manual prices -->
-                <h5 class="fw-bold mb-2 text-dark"><i class="fa-solid fa-coins me-2 text-warning"></i>Manual prices (AED per gram)</h5>
+                <h5 class="fw-bold mb-2 text-body"><i class="fa-solid fa-coins me-2 text-warning"></i>Manual prices (AED per gram)</h5>
                 <p class="text-muted small mb-2">
                     Used when the market price can't be fetched — or always, if you tick the box (e.g. to use your
                     local jeweller's 24k rate).
@@ -214,12 +214,12 @@ Layout::sidebar();
                 <div class="row g-3 mb-2">
                     <div class="col-md-6">
                         <label for="manualGold" class="form-label fw-bold text-muted small">Gold 24k, AED / g</label>
-                        <input type="number" step="0.0001" min="0" name="manual_gold_price" id="manualGold" class="form-control rounded-pill px-3"
+                        <input type="number" inputmode="decimal" step="0.0001" min="0" name="manual_gold_price" id="manualGold" class="form-control rounded-pill px-3"
                             value="<?php echo Html::e($settings['manual_gold_price'] ?? ''); ?>" <?php echo $disabled; ?>>
                     </div>
                     <div class="col-md-6">
                         <label for="manualSilver" class="form-label fw-bold text-muted small">Silver, AED / g</label>
-                        <input type="number" step="0.0001" min="0" name="manual_silver_price" id="manualSilver" class="form-control rounded-pill px-3"
+                        <input type="number" inputmode="decimal" step="0.0001" min="0" name="manual_silver_price" id="manualSilver" class="form-control rounded-pill px-3"
                             value="<?php echo Html::e($settings['manual_silver_price'] ?? ''); ?>" <?php echo $disabled; ?>>
                     </div>
                 </div>
@@ -245,7 +245,7 @@ Layout::sidebar();
             <div class="glass-panel-premium p-4 shadow-sm">
                 <h6 class="text-muted fw-bold text-uppercase small mb-3">Current nisab</h6>
                 <?php if ($nisab['value'] !== null): ?>
-                    <h3 class="fw-bold text-dark mb-1"><small class="fs-6 text-muted">AED</small> <?php echo number_format($nisab['value'], 2); ?></h3>
+                    <h3 class="fw-bold text-body mb-1"><small class="fs-6 text-muted">AED</small> <span class="blur-sensitive"><?php echo number_format($nisab['value'], 2); ?></span></h3>
                     <div class="text-muted small">
                         <?php echo Html::e(number_format($nisab['grams'], 2) . ' g ' . $nisab['basis'] . ' × AED ' . number_format($nisab['price_per_gram'], 4) . '/g'); ?>
                     </div>
@@ -256,7 +256,7 @@ Layout::sidebar();
                     <hr>
                     <div class="small">
                         <div class="d-flex justify-content-between"><span class="text-muted">Next due date</span>
-                            <span class="fw-bold"><?php echo Html::e(date('M d, Y', strtotime($hawl['due']))); ?></span></div>
+                            <span class="fw-bold"><?php echo Html::e(date('d M Y', strtotime($hawl['due']))); ?></span></div>
                         <?php if ($hawl['due_hijri']): ?>
                             <div class="d-flex justify-content-between"><span class="text-muted">Hijri</span><span><?php echo Html::e($hawl['due_hijri']); ?></span></div>
                         <?php endif; ?>
@@ -269,7 +269,7 @@ Layout::sidebar();
             <div class="glass-panel-premium p-4 shadow-sm">
                 <h6 class="text-muted fw-bold text-uppercase small mb-3">Market prices</h6>
                 <?php foreach (['gold' => 'Gold (24k)', 'silver' => 'Silver'] as $m => $lbl): $mk = $market[$m]; ?>
-                    <div class="d-flex justify-content-between align-items-start py-2 border-bottom border-light">
+                    <div class="d-flex justify-content-between align-items-start py-2 border-bottom">
                         <div>
                             <div class="fw-semibold"><?php echo Html::e($lbl); ?></div>
                             <div class="text-muted small">

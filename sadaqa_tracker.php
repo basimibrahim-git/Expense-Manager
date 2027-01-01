@@ -54,11 +54,11 @@ $current_year = date('Y');
                 </div>
                 <div>
                     <div class="d-flex align-items-center bg-white bg-opacity-20 rounded-pill p-1">
-                        <a href="?year=<?php echo $year - 1; ?>" class="btn btn-sm btn-link text-white text-decoration-none px-3 py-1">
+                        <a href="?year=<?php echo $year - 1; ?>" class="btn btn-sm btn-link text-white text-decoration-none px-3 py-2" aria-label="Previous year, <?php echo $year - 1; ?>">
                             <i class="fa-solid fa-chevron-left"></i>
                         </a>
                         <span class="text-white fw-bold px-3"><?php echo $year; ?></span>
-                        <a href="?year=<?php echo $year + 1; ?>" class="btn btn-sm btn-link text-white text-decoration-none px-3 py-1">
+                        <a href="?year=<?php echo $year + 1; ?>" class="btn btn-sm btn-link text-white text-decoration-none px-3 py-2" aria-label="Next year, <?php echo $year + 1; ?>">
                             <i class="fa-solid fa-chevron-right"></i>
                         </a>
                     </div>
@@ -80,8 +80,8 @@ $current_year = date('Y');
                 <?php if ($is_current): ?>
                     <!-- Active/Current Month Card (Emerald Gradient) -->
                     <div class="card border-0 h-100 shadow-md hover-lift transition-all" 
-                         style="background: linear-gradient(135deg, #10b981, #059669); border-radius: 16px;">
-                        <div class="card-body p-4 d-flex flex-column justify-content-between text-center min-h-140">
+                         style="background: linear-gradient(135deg, #065f46, #047857); border-radius: 16px;">
+                        <div class="card-body p-3 p-md-4 d-flex flex-column justify-content-between text-center min-h-140">
                             <div>
                                 <h5 class="fw-bold mb-1 text-white">
                                     <?php echo $name; ?>
@@ -91,7 +91,7 @@ $current_year = date('Y');
 
                             <div class="mt-4">
                                 <?php if ($has_data): ?>
-                                    <h4 class="fw-bold mb-0 text-white">
+                                    <h4 class="h5 fw-bold mb-0 text-white">
                                         <small style="font-size: 0.65em;">AED</small>
                                         <span class="blur-sensitive"><?php echo number_format($total, 2); ?></span>
                                     </h4>
@@ -104,9 +104,9 @@ $current_year = date('Y');
                 <?php else: ?>
                     <!-- Regular Month Card (Premium Glass) -->
                     <div class="glass-panel-premium h-100 hover-lift text-center">
-                        <div class="p-4 d-flex flex-column justify-content-between min-h-140">
+                        <div class="p-3 p-md-4 d-flex flex-column justify-content-between min-h-140">
                             <div>
-                                <h5 class="fw-bold mb-1 text-dark">
+                                <h5 class="fw-bold mb-1 text-body">
                                     <?php echo $name; ?>
                                 </h5>
                                 <small class="text-muted"><?php echo $year; ?></small>
@@ -114,7 +114,7 @@ $current_year = date('Y');
 
                             <div class="mt-4">
                                 <?php if ($has_data): ?>
-                                    <h4 class="fw-bold mb-0 text-primary">
+                                    <h4 class="h5 fw-bold mb-0 text-primary">
                                         <small style="font-size: 0.65em;">AED</small>
                                         <span class="blur-sensitive"><?php echo number_format($total, 2); ?></span>
                                     </h4>

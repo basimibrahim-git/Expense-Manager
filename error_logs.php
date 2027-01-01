@@ -10,8 +10,9 @@ use App\Helpers\SecurityHelper;
 
 Bootstrap::init();
 
-// Family admins and root admins. The logs cover the whole server (every family).
-SecurityHelper::requireRole(['family_admin', 'root_admin']);
+// Root admins only: the logs cover the whole server (every family), and anyone who signs up
+// becomes a family admin.
+SecurityHelper::requireRole(['root_admin']);
 
 // Same locations config.php writes to
 $sources = [
@@ -151,7 +152,7 @@ Layout::sidebar();
             <form method="GET" class="d-flex gap-2">
                 <input type="hidden" name="tab" value="<?php echo Html::e($tab); ?>">
                 <input type="search" name="q" class="form-control" placeholder="Search…" value="<?php echo Html::e($search); ?>" aria-label="Search logs">
-                <button class="btn btn-outline-secondary" type="submit"><i class="fa-solid fa-magnifying-glass"></i></button>
+                <button class="btn btn-outline-secondary" type="submit" aria-label="Search"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i></button>
             </form>
             <?php if ($can_clear): ?>
                 <form method="POST" data-confirm="<?php echo Html::e('Clear the ' . $sources[$tab]['label'] . '? This cannot be undone.'); ?>" data-confirm-btn="Clear">

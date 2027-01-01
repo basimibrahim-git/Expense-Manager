@@ -86,7 +86,26 @@ function archiveSplits(PDO $pdo, string $cutoff): int
     return $stmt->rowCount();
 }
 
+/**
+ * Stops before anything is moved when an archive table lacks a column of its live table, because
+ * the values of that column would be lost.
+ */
+function requireCompleteArchive(PDO $pdo, string $table): void
+{
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `{$table}_archive` LIKE `$table`");
+    $liveCols    = $pdo->query("SHOW COLUMNS FROM `$table`")->fetchAll(PDO::FETCH_COLUMN);
+    $archiveCols = $pdo->query("SHOW COLUMNS FROM `{$table}_archive`")->fetchAll(PDO::FETCH_COLUMN);
+    $missing = array_diff($liveCols, $archiveCols);
+    if ($missing) {
+        throw new RuntimeException("Nothing was moved. Add these columns to {$table}_archive first: " . implode(', ', $missing));
+    }
+}
+
 try {
+    foreach (['expense_splits', 'expenses', 'income', 'card_payments', 'settlements'] as $table) {
+        requireCompleteArchive($pdo, $table);
+    }
+
     // Splits first (see archiveSplits); card payments and settlements use the same cutoff as the
     // expenses they pay for / settle, so card outstanding and split balances stay consistent.
     $moved_splits = archiveSplits($pdo, $cutoff_date);

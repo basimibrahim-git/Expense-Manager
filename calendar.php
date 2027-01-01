@@ -6,6 +6,7 @@ use App\Helpers\SecurityHelper;
 use App\Helpers\Html;
 use App\Helpers\Flash;
 use App\Helpers\Layout;
+use App\Helpers\SubscriptionHelper;
 
 Bootstrap::init();
 
@@ -27,8 +28,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $title = trim((string) ($_POST['title'] ?? ''));
         $date_in = (string) ($_POST['alert_date'] ?? '');
         $d = DateTime::createFromFormat('!Y-m-d', $date_in);
-        $recur_type = in_array($_POST['recurrence_type'] ?? 'none', ['none', 'monthly', 'yearly'], true) ? $_POST['recurrence_type'] : 'none';
-        $color = in_array($_POST['color'] ?? 'primary', $allowed_colors, true) ? $_POST['color'] : 'primary';
+        $recur_type = $_POST['recurrence_type'] ?? 'none';
+        if (!in_array($recur_type, ['none', 'monthly', 'yearly'], true)) {
+            $recur_type = 'none';
+        }
+        $color = $_POST['color'] ?? 'primary';
+        if (!in_array($color, $allowed_colors, true)) {
+            $color = 'primary';
+        }
 
         if ($title === '' || mb_strlen($title) > 255 || !$d || $d->format('Y-m-d') !== $date_in) {
             Flash::redirect('calendar.php', 'error', 'Please enter a title and a valid date.');
@@ -54,6 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 Layout::header();
 Layout::sidebar();
+echo '<link rel="stylesheet" href="' . BASE_URL . 'assets/css/expenses.css?v=' . (int) @filemtime(__DIR__ . '/assets/css/expenses.css') . '">';
 
 $year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options' => ['min_range' => 2000, 'max_range' => 2100]]) ?: (int) date('Y');
 $month = filter_input(INPUT_GET, 'month', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 12]]) ?: (int) date('n');
@@ -80,39 +88,24 @@ $first_day_of_week = date('N', mktime(0, 0, 0, $month, 1, $year)); // 1 (Mon) - 
 // 1. Fetch Events
 $events = [];
 
-// A. Subscriptions — one entry per subscription (the latest row per description),
-//    not one per monthly charge that has been logged.
-$stmt = $pdo->prepare("
-    SELECT e.id, e.description, e.amount, e.expense_date, latest.first_date
-    FROM expenses e
-    JOIN (
-        SELECT MAX(id) AS id, MIN(expense_date) AS first_date
-        FROM expenses
-        WHERE tenant_id = ? AND is_subscription = 1
-        GROUP BY description
-    ) latest ON latest.id = e.id
-    WHERE e.tenant_id = ?
-");
-$stmt->execute([$_SESSION['tenant_id'], $_SESSION['tenant_id']]);
-$subs = $stmt->fetchAll();
+// A. Subscriptions: one entry per due date in this month (billing cycle counted from the first
+//    entry), not one per charge that has been logged. Nothing before the subscription started.
+$view_first = sprintf('%04d-%02d-01', $year, $month);
+$view_last = sprintf('%04d-%02d-%02d', $year, $month, $days_in_month);
+foreach (SubscriptionHelper::load($pdo, (int) $_SESSION['tenant_id'], date('Y-m-d')) as $sub) {
+    foreach (SubscriptionHelper::occurrences($sub['anchor'], $sub['cycle'], $view_first, $view_last) as $due) {
+        $events[(int) substr($due, 8, 2)][] = [
+            'type' => 'sub',
+            'title' => $sub['description'],
+            'amount' => number_format($sub['amount'], 2),
+            'color' => 'warning',
+            'icon' => 'fa-repeat'
+        ];
+    }
+}
 
 // Day 29-31 events fall on the month's last day in shorter months instead of disappearing
 $viewKey = $year * 12 + $month;
-foreach ($subs as $sub) {
-    // Not before the month the subscription first appeared
-    $start = strtotime($sub['first_date']);
-    if ($viewKey < (int) date('Y', $start) * 12 + (int) date('n', $start)) {
-        continue;
-    }
-    $day = min((int) date('j', strtotime($sub['expense_date'])), $days_in_month);
-    $events[$day][] = [
-        'type' => 'sub',
-        'title' => $sub['description'],
-        'amount' => number_format($sub['amount'], 2),
-        'color' => 'warning',
-        'icon' => 'fa-repeat'
-    ];
-}
 
 // B. Card Bills
 $stmt = $pdo->prepare("SELECT id, card_name, bank_name, bill_day FROM cards WHERE tenant_id = ? AND bill_day IS NOT NULL");
@@ -170,9 +163,9 @@ foreach ($reminders as $rem) {
 }
 ?>
 
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
     <h1 class="h3 fw-bold mb-0">My Calendar</h1>
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
         <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
             <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#addReminderModal">
                 <i class="fa-solid fa-plus me-2"></i> Add Reminder
@@ -184,12 +177,12 @@ foreach ($reminders as $rem) {
         <?php endif; ?>
         <div class="btn-group">
             <a href="?month=<?php echo htmlspecialchars($prev_month); ?>&year=<?php echo htmlspecialchars($prev_year); ?>"
-                class="btn btn-light"><i class="fa-solid fa-chevron-left"></i></a>
+                class="btn btn-light" aria-label="Previous month"><i class="fa-solid fa-chevron-left"></i></a>
             <span class="btn btn-light fw-bold px-3" style="cursor: default; min-width: 140px;">
                 <?php echo htmlspecialchars($month_name . ' ' . $year); ?>
             </span>
             <a href="?month=<?php echo htmlspecialchars($next_month); ?>&year=<?php echo htmlspecialchars($next_year); ?>"
-                class="btn btn-light"><i class="fa-solid fa-chevron-right"></i></a>
+                class="btn btn-light" aria-label="Next month"><i class="fa-solid fa-chevron-right"></i></a>
         </div>
     </div>
 </div>
@@ -235,7 +228,7 @@ foreach ($reminders as $rem) {
 
                 if ($is_rem) {
                     if (($_SESSION['permission'] ?? 'edit') !== 'read_only') {
-                        echo "<button type='button' class='btn btn-link p-0 text-danger ms-1'" .
+                        echo "<button type='button' class='btn btn-link p-0 text-danger ms-1' aria-label='" . Html::e('Delete reminder ' . $evt['title']) . "'" .
                             " style='font-size: 0.9em; line-height: 1;'" .
                             " data-onclick='confirmDeleteReminder' data-args='" . Html::args((int) $evt['id'], $evt['title']) . "'>" .
                             " <i class='fa-solid fa-times'></i>" .
@@ -328,7 +321,7 @@ foreach ($reminders as $rem) {
         <div class="modal-content glass-panel border-0">
             <div class="modal-header border-0">
                 <h5 class="modal-title fw-bold">Add New Reminder</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <form method="POST">

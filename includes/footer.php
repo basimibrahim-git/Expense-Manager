@@ -2,11 +2,12 @@
 </main>
 </div>
 
-<!-- Magic FAB -->
-<div class="dropdown position-fixed bottom-0 end-0 m-4" style="z-index: 1050;">
+<?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
+<!-- Floating add button. Hidden while <body> has the class bulk-bar-open or sidebar-open. -->
+<div class="app-fab dropdown position-fixed bottom-0 end-0 m-4">
     <button class="btn btn-primary rounded-circle shadow-lg p-3 d-flex align-items-center justify-content-center"
-        type="button" data-bs-toggle="dropdown" aria-expanded="false" style="width: 60px; height: 60px;">
-        <i class="fa-solid fa-plus fa-xl"></i>
+        type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Add an entry">
+        <i class="fa-solid fa-plus fa-xl" aria-hidden="true"></i>
     </button>
     <ul class="dropdown-menu dropdown-menu-end shadow-lg border-0 mb-2 rounded-4 p-2">
         <li><a class="dropdown-item rounded-3 py-2 fw-bold text-danger" href="<?php echo BASE_URL; ?>add_expense.php"><i
@@ -20,16 +21,17 @@
                     class="fa-solid fa-credit-card me-2"></i> Add Card</a></li>
     </ul>
 </div>
+<?php endif; ?>
 
 <!-- Command Bar Modal -->
 <div class="modal fade" id="commandModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg">
-        <div class="modal-content glass-panel border-0" style="background: rgba(255, 255, 255, 0.95);">
+        <div class="modal-content glass-panel border-0">
             <div class="modal-body p-0">
                 <div class="input-group">
                     <span class="input-group-text border-0 bg-transparent ps-4"><i
                             class="fa-solid fa-terminal text-muted"></i></span>
-                    <input type="text" id="cmdInput"
+                    <input type="text" id="cmdInput" aria-label="Command"
                         class="form-control form-control-lg border-0 bg-transparent py-4 shadow-none"
                         placeholder="Type a command... (e.g. 'add expense 50 coffee', 'show cards')" autocomplete="off">
                 </div>
@@ -61,31 +63,26 @@
     </div>
 </div>
 
-<!-- Global Confirm Modal -->
-<div class="modal fade" id="globalConfirmModal" tabindex="-1" aria-hidden="true" style="z-index: 1060;">
+<!-- Global Confirm Modal: filled and coloured by askConfirm() in assets/js/app.js -->
+<div class="modal fade" id="globalConfirmModal" tabindex="-1" aria-hidden="true" aria-labelledby="globalConfirmModalTitle" aria-describedby="globalConfirmModalBody" style="z-index: 1060;">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content glass-panel border-0">
-            <div class="modal-header border-0 bg-danger bg-opacity-10">
-                <h5 class="modal-title fw-bold text-danger" id="globalConfirmModalTitle">
-                    <i class="fa-solid fa-triangle-exclamation me-2"></i>Confirm Action
+            <div class="modal-header border-0" id="globalConfirmModalHeader">
+                <h5 class="modal-title fw-bold">
+                    <i class="fa-solid fa-circle-question me-2" id="globalConfirmModalIcon" aria-hidden="true"></i><span id="globalConfirmModalTitle">Please confirm</span>
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <div class="modal-body text-center py-4" id="globalConfirmModalBody">
+            <div class="modal-body text-center py-4 text-break" id="globalConfirmModalBody">
                 Are you sure?
             </div>
             <div class="modal-footer border-0 justify-content-center gap-2">
                 <button type="button" class="btn btn-light px-4" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-danger px-4 fw-bold" id="globalConfirmBtn">
-                    <i class="fa-solid fa-trash me-1"></i> Delete
-                </button>
+                <button type="button" class="btn btn-primary px-4 fw-bold" id="globalConfirmBtn">Confirm</button>
             </div>
         </div>
     </div>
 </div>
-
-
-
 
 <script nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>">
     document.addEventListener('keydown', function (e) {
@@ -154,35 +151,20 @@
 
     // Global Confirm Helper (for link-based delete actions, e.g. confirmDeleteUrl('page.php?id=1'))
     function confirmDeleteUrl(url, message = "Are you sure you want to delete this?", buttonText = "Delete") {
-        document.getElementById('globalConfirmModalBody').textContent = message;
-        document.getElementById('globalConfirmBtn').textContent = buttonText;
-        const modal = new bootstrap.Modal(document.getElementById('globalConfirmModal'));
-
-        // Set up the confirm button action
-        document.getElementById('globalConfirmBtn').onclick = function () {
-            modal.hide();
+        askConfirm(message, buttonText, function () {
             window.location.href = url;
-        };
-
-        modal.show();
+        });
         return false; // Prevent default link action
     }
 
     // For forms - submit after confirmation
     function confirmSubmit(element, message = "Are you sure?") {
-        document.getElementById('globalConfirmModalBody').textContent = message;
-        const modal = new bootstrap.Modal(document.getElementById('globalConfirmModal'));
-
         const form = element.tagName === 'FORM' ? element : element.form || element.closest('form');
-
-        document.getElementById('globalConfirmBtn').onclick = function () {
-            modal.hide();
+        askConfirm(message, 'Confirm', function () {
             if (form) {
                 form.submit();
             }
-        };
-
-        modal.show();
+        });
         return false;
     }
 </script>
@@ -198,7 +180,16 @@
 
 <!-- Bootstrap JS Bundle -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" integrity="sha384-geWF76RCwLtnZ8qwWowPQNguL3RmwHVBC9FhGdlKrxdiJJigb/j/68SIy3Te4Bkz" crossorigin="anonymous" nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>"></script>
-<script src="<?php echo BASE_URL; ?>assets/js/app.js?v=<?php echo htmlspecialchars($_ENV['APP_VERSION'] ?? '1.0.0'); ?>" nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>"></script>
+<script src="<?php echo \App\Helpers\Layout::asset('js/app.js'); ?>" nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>"></script>
+<?php
+// Ends the phone alerts of the previous person when someone else signs in on this device.
+// notifications.php loads the same script itself, with the key it needs.
+if (basename($_SERVER['PHP_SELF']) !== 'notifications.php'
+    && isset($_SESSION['user_id'], $GLOBALS['pdo'])
+    && \App\Helpers\PushHelper::isReady($GLOBALS['pdo'])): ?>
+<script src="<?php echo \App\Helpers\Layout::asset('js/push.js'); ?>" nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>"
+    data-base="<?php echo BASE_URL; ?>" data-user="<?php echo (int) $_SESSION['user_id']; ?>" data-csrf="<?php echo \App\Helpers\SecurityHelper::generateCsrfToken(); ?>"></script>
+<?php endif; ?>
 </body>
 
 </html>

@@ -247,8 +247,8 @@ $all_banks = $banks_stmt->fetchAll();
             return;
         }
 
-        let url = rawUrl.toLowerCase();
-        if (!url.startsWith('http')) {
+        let url = rawUrl; // keep the case: paths can be case-sensitive
+        if (!url.toLowerCase().startsWith('http')) {
             url = 'https://' + url;
         }
 
@@ -308,24 +308,25 @@ $all_banks = $banks_stmt->fetchAll();
             console.log("Live fetch failed, falling back to library.");
         }
 
-        if (url.includes('citibank') || url.includes('citi.com')) { bankName = 'Citibank'; detected = true; }
-        else if (url.includes('adcb')) { bankName = 'ADCB'; detected = true; }
-        else if (url.includes('emiratesnbd') || url.includes('enbd')) { bankName = 'Emirates NBD'; detected = true; }
-        else if (url.includes('fab') || url.includes('firstabudhabi')) { bankName = 'FAB'; detected = true; }
-        else if (url.includes('mashreq')) { bankName = 'Mashreq'; detected = true; }
-        else if (url.includes('rakbank')) { bankName = 'RAKBANK'; detected = true; }
-        else if (url.includes('hsbc')) { bankName = 'HSBC'; detected = true; }
-        else if (url.includes('adib')) { bankName = 'ADIB'; detected = true; }
-        else if (url.includes('dib') || url.includes('dubaiislamicbank')) { bankName = 'DIB'; detected = true; }
-        else if (url.includes('cbd')) { bankName = 'CBD'; detected = true; }
+        const urlLower = url.toLowerCase(); // only for bank and card type detection
+        if (urlLower.includes('citibank') || urlLower.includes('citi.com')) { bankName = 'Citibank'; detected = true; }
+        else if (urlLower.includes('adcb')) { bankName = 'ADCB'; detected = true; }
+        else if (urlLower.includes('emiratesnbd') || urlLower.includes('enbd')) { bankName = 'Emirates NBD'; detected = true; }
+        else if (urlLower.includes('fab') || urlLower.includes('firstabudhabi')) { bankName = 'FAB'; detected = true; }
+        else if (urlLower.includes('mashreq')) { bankName = 'Mashreq'; detected = true; }
+        else if (urlLower.includes('rakbank')) { bankName = 'RAKBANK'; detected = true; }
+        else if (urlLower.includes('hsbc')) { bankName = 'HSBC'; detected = true; }
+        else if (urlLower.includes('adib')) { bankName = 'ADIB'; detected = true; }
+        else if (urlLower.includes('dib') || urlLower.includes('dubaiislamicbank')) { bankName = 'DIB'; detected = true; }
+        else if (urlLower.includes('cbd')) { bankName = 'CBD'; detected = true; }
 
         if (detected) {
             let typeKey = 'standard';
-            if (url.includes('cashback')) typeKey = 'cashback';
-            else if (url.includes('infinite') || url.includes('signature')) typeKey = 'infinite';
-            else if (url.includes('platinum')) typeKey = 'platinum';
-            else if (url.includes('rewards')) typeKey = 'rewards';
-            else if (url.includes('miles')) typeKey = 'miles';
+            if (urlLower.includes('cashback')) typeKey = 'cashback';
+            else if (urlLower.includes('infinite') || urlLower.includes('signature')) typeKey = 'infinite';
+            else if (urlLower.includes('platinum')) typeKey = 'platinum';
+            else if (urlLower.includes('rewards')) typeKey = 'rewards';
+            else if (urlLower.includes('miles')) typeKey = 'miles';
 
             cardName = bankName + ' ' + typeKey.charAt(0).toUpperCase() + typeKey.slice(1);
             if (!isLive) {

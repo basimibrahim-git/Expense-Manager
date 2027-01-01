@@ -127,7 +127,7 @@ set_exception_handler(function (Throwable $e): void {
 // CSRF Protection & Session Hardening
 if (session_status() === PHP_SESSION_NONE) {
     // secure session cookie params
-    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || $_SERVER['SERVER_PORT'] == 443;
+    $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['SERVER_PORT'] ?? '') == 443;
     session_set_cookie_params([
         'lifetime' => 0,
         'path' => '/',
@@ -136,6 +136,7 @@ if (session_status() === PHP_SESSION_NONE) {
         'httponly' => true,
         'samesite' => 'Strict'
     ]);
+    ini_set('session.use_strict_mode', '1'); // never accept a session id this server did not create
     session_start();
 }
 
@@ -149,26 +150,34 @@ if (isset($_SESSION['user_id'])) {
             header('Location: ' . BASE_URL . 'index.php');
             exit();
         }
-    } else {
+    } elseif (!defined('BACKGROUND_REQUEST')) { // push_actions.php: a push alone must not keep the session alive
         $_SESSION['last_activity'] = time();
     }
 }
 
 
+// Load Composer Autoloader
+require_once __DIR__ . '/autoload.php';
+
 // Keep the session in sync with the account: role/permission changes made by an admin
 // apply immediately, and a password change, reset or revoke elsewhere signs this session out.
 if (isset($_SESSION['user_id'])) {
     try {
-        $acctStmt = $pdo->prepare("SELECT name, role, permission, tenant_id, password FROM users WHERE id = ?");
+        $acctStmt = $pdo->prepare("SELECT name, role, permission, tenant_id, password, "
+            . "(" . App\Helpers\UserStatus::activeSql($pdo, 'users') . ") AS account_active FROM users WHERE id = ?");
         $acctStmt->execute([$_SESSION['user_id']]);
         $acct = $acctStmt->fetch();
         $pwFingerprint = $acct ? hash('sha256', $acct['password']) : '';
 
-        if (!$acct || (isset($_SESSION['pw_fp']) && !hash_equals($_SESSION['pw_fp'], $pwFingerprint))) {
+        $acctRevoked   = $acct && !$acct['account_active'];
+
+        if (!$acct || $acctRevoked || (isset($_SESSION['pw_fp']) && !hash_equals($_SESSION['pw_fp'], $pwFingerprint))) {
             $_SESSION = [];
             if (PHP_SAPI !== 'cli' && !headers_sent()) {
                 session_regenerate_id(true);
-                $_SESSION['_flash'][] = ['type' => 'warning', 'message' => 'Your password was changed. Please sign in again.'];
+                $_SESSION['_flash'][] = ['type' => 'warning', 'message' => $acctRevoked
+                    ? 'You no longer have access to this account. Please contact your family administrator.'
+                    : 'Your password was changed. Please sign in again.'];
                 header('Location: ' . BASE_URL . 'index.php');
                 exit();
             }
@@ -179,14 +188,11 @@ if (isset($_SESSION['user_id'])) {
             $_SESSION['permission'] = $acct['permission'];
             $_SESSION['tenant_id']  = $acct['tenant_id'];
         }
-        unset($acctStmt, $acct, $pwFingerprint);
+        unset($acctStmt, $acct, $acctRevoked, $pwFingerprint);
     } catch (\PDOException $e) {
         error_log("Session account check failed: " . $e->getMessage());
     }
 }
-
-// Load Composer Autoloader
-require_once __DIR__ . '/autoload.php';
 
 // procedural version removed in favor of App\Helpers\AuditHelper
 

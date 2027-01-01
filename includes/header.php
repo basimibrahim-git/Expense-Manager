@@ -1,6 +1,5 @@
 <?php
 $current_page  = basename($_SERVER['PHP_SELF']);
-$asset_version = $_ENV['APP_VERSION'] ?? '1.0.0';
 
 $csp_nonce = base64_encode(random_bytes(16));
 $GLOBALS['csp_nonce'] = $csp_nonce;
@@ -47,6 +46,8 @@ header('Permissions-Policy: geolocation=(), camera=(), microphone=()');
     <title>
         <?php echo isset($page_title) && $page_title !== '' ? htmlspecialchars($page_title) . ' | ' : ''; ?>Expense Manager
     </title>
+    <?php echo \App\Helpers\Layout::themeScript($csp_nonce); ?>
+
     <link rel="manifest" href="<?php echo BASE_URL; ?>manifest.json">
     <link rel="icon" type="image/png" sizes="192x192" href="<?php echo BASE_URL; ?>assets/icons/icon-192.png">
     <link rel="apple-touch-icon" href="<?php echo BASE_URL; ?>assets/icons/icon-192.png">
@@ -57,61 +58,61 @@ header('Permissions-Policy: geolocation=(), camera=(), microphone=()');
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-9ndCyUaIbzAi2FUVXJi0CjmCapSmO7SnpJef0486qhLnuZ2cdeRhO02iuK6FUUVM" crossorigin="anonymous">
     <!-- Font Awesome -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css" integrity="sha384-iw3OoTErCYJJB9mCa8LNS2hbsQ7M3C0EpIsO/H5+EGAkPGc6rk+V8i04oW/K5xq0" crossorigin="anonymous">
-    <link rel="stylesheet" href="<?php echo BASE_URL; ?>assets/css/style.css?v=<?php echo htmlspecialchars($asset_version); ?>">
+    <link rel="stylesheet" href="<?php echo \App\Helpers\Layout::asset('css/style.css'); ?>">
 
     <script nonce="<?php echo $csp_nonce; ?>">
-        // Dynamic Theme Logic
-        function applyTheme() {
-            const savedTheme = localStorage.getItem('userTheme') || 'theme-afternoon';
-            // We now strictly use theme-afternoon (Light) and theme-night (Dark)
-            document.body.classList.remove('theme-morning', 'theme-afternoon', 'theme-night');
+        // Theme and privacy switches. The saved values are applied by Layout::themeScript() and
+        // Layout::bodyScript(); every change fires "displaychange" on document (charts listen to it).
+        function saveDisplay(key, value) {
+            try {
+                localStorage.setItem(key, value);
+            } catch (e) { /* storage blocked: the choice lasts for this page only */ }
+        }
 
-            let activeTheme = savedTheme;
-            if (activeTheme === 'theme-morning') activeTheme = 'theme-afternoon'; // Upgrade legacy users
-
-            document.body.classList.add(activeTheme);
-
-            // Update toggle button text if exists
+        // Labels of the buttons in the side menu
+        function syncDisplayButtons() {
+            const dark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
+            const hidden = document.body.classList.contains('privacy-mode');
             const themeBtn = document.getElementById('themeToggleBtn');
+            const privacyBtn = document.getElementById('privacyBtn');
             if (themeBtn) {
-                if (activeTheme === 'theme-night') {
-                    themeBtn.innerHTML = '<i class="fa-solid fa-sun me-2"></i> Light Mode';
-                } else {
-                    themeBtn.innerHTML = '<i class="fa-solid fa-moon me-2"></i> Dark Mode';
-                }
+                themeBtn.innerHTML = dark
+                    ? '<i class="fa-solid fa-sun me-1" aria-hidden="true"></i> Light Mode'
+                    : '<i class="fa-solid fa-moon me-1" aria-hidden="true"></i> Dark Mode';
             }
+            if (privacyBtn) {
+                privacyBtn.innerHTML = (hidden
+                    ? '<i class="fa-solid fa-eye-slash me-1" aria-hidden="true"></i>'
+                    : '<i class="fa-solid fa-eye me-1" aria-hidden="true"></i>')
+                    + ' <span class="visually-hidden">Hide amounts: </span>' + (hidden ? 'Hidden' : 'Visible');
+                privacyBtn.setAttribute('aria-pressed', hidden ? 'true' : 'false');
+                privacyBtn.title = hidden ? 'Amounts are hidden. Select to show them.' : 'Amounts are visible. Select to hide them.';
+            }
+        }
+
+        function displayChanged() {
+            syncDisplayButtons();
+            document.dispatchEvent(new CustomEvent('displaychange'));
         }
 
         function toggleTheme() {
-            const currentTheme = localStorage.getItem('userTheme') || 'theme-afternoon';
-            const newTheme = (currentTheme === 'theme-night') ? 'theme-afternoon' : 'theme-night';
-            localStorage.setItem('userTheme', newTheme);
-            applyTheme();
+            const dark = document.documentElement.getAttribute('data-bs-theme') !== 'dark';
+            document.documentElement.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+            document.body.classList.toggle('theme-night', dark);
+            document.body.classList.toggle('theme-afternoon', !dark);
+            saveDisplay('userTheme', dark ? 'theme-night' : 'theme-afternoon');
+            displayChanged();
         }
 
-        // Privacy Mode Logic
         function togglePrivacy() {
-            document.body.classList.toggle('privacy-mode');
-            const isPrivacy = document.body.classList.contains('privacy-mode');
-            localStorage.setItem('privacyMode', isPrivacy);
-
-            // Update button icon if exists
-            const btn = document.getElementById('privacyBtn');
-            if (btn) {
-                btn.innerHTML = isPrivacy ? '<i class="fa-solid fa-eye-slash me-2"></i> Hidden' : '<i class="fa-solid fa-eye me-2"></i> Visible';
-            }
+            const hidden = document.body.classList.toggle('privacy-mode');
+            saveDisplay('privacyMode', hidden ? 'true' : 'false');
+            displayChanged();
         }
-
-        // Init on load
-        window.addEventListener('DOMContentLoaded', () => {
-            applyTheme();
-            // Check stored privacy setting
-            if (localStorage.getItem('privacyMode') === 'true') {
-                document.body.classList.add('privacy-mode');
-            }
-        });
     </script>
 </head>
 
 <body>
+    <?php echo \App\Helpers\Layout::bodyScript($csp_nonce); ?>
+
     <div class="dashboard-wrapper">

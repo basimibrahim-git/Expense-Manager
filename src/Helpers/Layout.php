@@ -43,7 +43,6 @@ class Layout
     public static function sidebar()
     {
         $current_page = $GLOBALS['current_page'] ?? basename($_SERVER['PHP_SELF']);
-        $activeClass  = 'active';
         require_once __DIR__ . '/../../includes/sidebar.php';
     }
 
@@ -70,6 +69,38 @@ class Layout
     public static function authFooter()
     {
         require_once __DIR__ . '/../../includes/auth_footer.php';
+    }
+
+    /**
+     * URL of a file in assets/ with its modification time, so browsers load a changed file at once.
+     */
+    public static function asset(string $path): string
+    {
+        $time = @filemtime(__DIR__ . '/../../assets/' . $path);
+        return htmlspecialchars(BASE_URL . 'assets/' . $path . '?v=' . (int) $time);
+    }
+
+    /**
+     * For <head>: sets data-bs-theme on <html> before anything is painted.
+     */
+    public static function themeScript(string $nonce): string
+    {
+        return '<script nonce="' . $nonce . '">'
+            . "(function () { var t = null; try { t = localStorage.getItem('userTheme'); } catch (e) { /* storage blocked */ }"
+            . " document.documentElement.setAttribute('data-bs-theme', t === 'theme-night' ? 'dark' : 'light'); })();"
+            . '</script>';
+    }
+
+    /**
+     * First thing in <body>: theme class and privacy mode, before any amount is painted.
+     */
+    public static function bodyScript(string $nonce): string
+    {
+        return '<script nonce="' . $nonce . '">'
+            . "(function () { var p = null; try { p = localStorage.getItem('privacyMode'); } catch (e) { /* storage blocked */ }"
+            . " document.body.classList.add(document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'theme-night' : 'theme-afternoon');"
+            . " if (p === 'true') { document.body.classList.add('privacy-mode'); } })();"
+            . '</script>';
     }
 
     /**

@@ -9,8 +9,21 @@ use App\Helpers\SecurityHelper;
 use App\Helpers\Html;
 use App\Helpers\Flash;
 use App\Helpers\Layout;
+use App\Helpers\ReminderHelper;
 
 $user_id = $_SESSION['user_id'];
+
+const GOAL_MAX_AMOUNT = 99999999.99;
+
+/** Parse an amount rounded to 2 decimals (may be negative), or null when it is not a number or too large. */
+function goal_amount($raw): ?float
+{
+    $v = filter_var($raw, FILTER_VALIDATE_FLOAT);
+    if ($v === false || abs($v) > GOAL_MAX_AMOUNT) {
+        return null;
+    }
+    return round($v, 2);
+}
 
 // Handle Form Submission
 if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
@@ -23,14 +36,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
 
     if ($_POST['action'] == 'add_goal') {
         $name = trim((string) ($_POST['name'] ?? ''));
-        $target = filter_var($_POST['target_amount'] ?? null, FILTER_VALIDATE_FLOAT);
-        $saved = filter_var(($_POST['current_saved'] ?? '') === '' ? 0 : $_POST['current_saved'], FILTER_VALIDATE_FLOAT);
+        $target = goal_amount($_POST['target_amount'] ?? null);
+        $saved = goal_amount(($_POST['current_saved'] ?? '') === '' ? 0 : $_POST['current_saved']);
         $date = (string) ($_POST['target_date'] ?? '');
         $category = in_array($_POST['category'] ?? '', ['General', 'Travel', 'Automobile', 'Electronics', 'Emergency', 'Investments', 'Other'], true) ? $_POST['category'] : 'General';
         $d = DateTime::createFromFormat('!Y-m-d', $date);
 
-        if ($name === '' || $target === false || $target <= 0 || $saved === false || $saved < 0 || !$d || $d->format('Y-m-d') !== $date) {
-            Flash::redirect('goals.php', 'error', 'Please enter a name, a target amount and a valid target date.');
+        if ($name === '' || mb_strlen($name) > 100 || $target === null || $target <= 0 || $saved === null || $saved < 0 || !$d || $d->format('Y-m-d') !== $date) {
+            Flash::redirect('goals.php', 'error', 'Please enter a name (up to 100 characters), a target amount (up to 99,999,999.99) and a valid target date.');
         }
 
         $stmt = $pdo->prepare("INSERT INTO sinking_funds (user_id, tenant_id, name, target_amount, current_saved, target_date, category) VALUES (?, ?, ?, ?, ?, ?, ?)");
@@ -40,20 +53,24 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['action'])) {
         Flash::redirect('goals.php', 'success', 'Goal created');
     } elseif ($_POST['action'] == 'add_funds') {
         $id = (int) ($_POST['goal_id'] ?? 0);
-        $amount = filter_var($_POST['amount'] ?? null, FILTER_VALIDATE_FLOAT);
+        $amount = goal_amount($_POST['amount'] ?? null);
 
-        if ($id <= 0 || $amount === false || $amount == 0) {
+        if ($id <= 0 || $amount === null || $amount == 0) {
             Flash::redirect('goals.php', 'error', 'Please enter a valid amount.');
         }
 
         // Goals are shared by the family (listed per tenant), so any editor in the tenant may update them
         // A withdrawal can only take what is saved: current_saved never goes below 0
-        $stmt = $pdo->prepare("UPDATE sinking_funds SET current_saved = current_saved + ? WHERE id = ? AND tenant_id = ? AND current_saved + ? >= 0");
+        $stmt = $pdo->prepare("UPDATE sinking_funds SET current_saved = current_saved + ? WHERE id = ? AND tenant_id = ? AND current_saved + ? BETWEEN 0 AND 99999999.99");
         $stmt->execute([$amount, $id, $_SESSION['tenant_id'], $amount]);
         if ($stmt->rowCount() === 0) {
-            Flash::redirect('goals.php', 'error', 'Goal not found, or the withdrawal is more than the saved amount.');
+            Flash::redirect('goals.php', 'error', 'Goal not found, or the amount is more than is saved or allowed.');
         }
 
+        if ($amount < 0) {
+            AuditHelper::log($pdo, 'add_goal_funds', 'Withdrew ' . abs($amount) . " AED from Goal ID: $id");
+            Flash::redirect('goals.php', 'success', 'Funds withdrawn');
+        }
         AuditHelper::log($pdo, 'add_goal_funds', "Added $amount AED to Goal ID: $id");
         Flash::redirect('goals.php', 'success', 'Funds added');
     } elseif ($_POST['action'] == 'delete_goal') {
@@ -112,7 +129,7 @@ Layout::sidebar();
     <div class="col-md-4">
         <div class="glass-panel p-4 h-100">
             <h6 class="text-muted fw-bold text-uppercase small mb-2">Active Goals</h6>
-            <h3 class="fw-bold text-dark mb-0">
+            <h3 class="fw-bold text-body mb-0">
                 <?php echo count($goals); ?>
             </h3>
         </div>
@@ -126,8 +143,10 @@ Layout::sidebar();
             <i class="fa-solid fa-bullseye empty-state-icon"></i>
             <h5 class="fw-bold text-muted">No goals set yet</h5>
             <p class="text-muted mb-4">Start saving for that dream car, house, or vacation!</p>
-            <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#addGoalModal">Create
-                Goal</button>
+            <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
+                <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#addGoalModal">Create
+                    Goal</button>
+            <?php endif; ?>
         </div>
     <?php else: ?>
         <?php foreach ($goals as $goal): ?>
@@ -136,7 +155,7 @@ Layout::sidebar();
             $pct = min(100, $pct);
 
             // Days left
-            $days_left = ceil((strtotime($goal['target_date']) - time()) / 86400);
+            $days_left = ReminderHelper::daysBetween(date('Y-m-d'), $goal['target_date']);
             $status_color = ($days_left < 30 && $pct < 100) ? 'text-danger' : 'text-muted';
 
             // Monthly contribution needed
@@ -157,14 +176,14 @@ Layout::sidebar();
                                 </h5>
                                 <div class="small text-muted">
                                     <span
-                                        class="badge bg-light text-dark border me-1"><?php echo htmlspecialchars($goal['category'] ?? 'General'); ?></span>
-                                    <?php echo $days_left > 0 ? $days_left . ' days left' : 'Due Passed'; ?>
+                                        class="badge bg-light text-body border me-1"><?php echo htmlspecialchars($goal['category'] ?? 'General'); ?></span>
+                                    <?php echo $days_left > 0 ? $days_left . ($days_left === 1 ? ' day left' : ' days left') : ($days_left === 0 ? 'Due today' : 'Due Passed'); ?>
                                 </div>
                             </div>
                         </div>
                         <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
                             <div class="dropdown">
-                                <button class="btn btn-link text-muted p-0" data-bs-toggle="dropdown">
+                                <button type="button" class="btn btn-icon btn-link text-muted" data-bs-toggle="dropdown" aria-expanded="false" aria-label="<?php echo Html::e('Options for ' . $goal['name']); ?>">
                                     <i class="fa-solid fa-ellipsis-vertical"></i>
                                 </button>
                                 <ul class="dropdown-menu dropdown-menu-end border-0 shadow">
@@ -189,38 +208,40 @@ Layout::sidebar();
                     <div class="mb-3">
                         <div class="d-flex justify-content-between small fw-bold mb-1">
                             <span class="text-primary">AED
-                                <?php echo number_format($goal['current_saved'], 2); ?>
+                                <span class="blur-sensitive"><?php echo number_format($goal['current_saved'], 2); ?></span>
                             </span>
                             <span class="text-muted">of AED
-                                <?php echo number_format($goal['target_amount'], 2); ?>
+                                <span class="blur-sensitive"><?php echo number_format($goal['target_amount'], 2); ?></span>
                             </span>
                         </div>
                         <div class="progress-wrapper">
-                            <progress class="w-100" value="<?php echo $pct; ?>" max="100"></progress>
+                            <progress class="w-100" aria-label="<?php echo Html::e($goal['name'] . ' progress'); ?>" value="<?php echo $pct; ?>" max="100"></progress>
                         </div>
                     </div>
 
                     <?php if ($pct < 100): ?>
                         <div class="alert alert-light border-0 small mb-3 p-2 text-center text-muted">
                             <i class="fa-solid fa-piggy-bank me-1 text-success"></i> Save <b>AED
-                                <?php echo number_format($monthly_contrib, 2); ?>/mo
+                                <span class="blur-sensitive"><?php echo number_format($monthly_contrib, 2); ?></span>/mo
                             </b> to hit goal
                         </div>
 
-                        <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
-                            <form method="POST" class="d-flex gap-2">
-                                <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
-                                <input type="hidden" name="action" value="add_funds">
-                                <input type="hidden" name="goal_id" value="<?php echo $goal['id']; ?>">
-                                <input type="number" name="amount" class="form-control form-control-sm" placeholder="Add Amount"
-                                    required>
-                                <button type="submit" class="btn btn-sm btn-success px-3"><i class="fa-solid fa-plus"></i></button>
-                            </form>
-                        <?php endif; ?>
                     <?php else: ?>
-                        <div class="alert alert-success border-0 small mb-0 text-center fw-bold">
+                        <div class="alert alert-success border-0 small mb-3 text-center fw-bold">
                             <i class="fa-solid fa-check-circle me-1"></i> Goal Achieved!
                         </div>
+                    <?php endif; ?>
+
+                    <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
+                        <form method="POST" class="d-flex gap-2">
+                            <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
+                            <input type="hidden" name="action" value="add_funds">
+                            <input type="hidden" name="goal_id" value="<?php echo $goal['id']; ?>">
+                            <input type="number" name="amount" step="0.01" class="form-control form-control-sm" placeholder="Add Amount"
+                                aria-label="Amount to add, or a minus amount to withdraw" required>
+                            <button type="submit" class="btn btn-sm btn-success px-3" title="Save amount" aria-label="<?php echo Html::e('Save amount for ' . $goal['name']); ?>"><i class="fa-solid fa-plus"></i></button>
+                        </form>
+                        <div class="form-text small">To withdraw, enter a minus amount, e.g. -50.</div>
                     <?php endif; ?>
                 </div>
             </div>
@@ -228,13 +249,14 @@ Layout::sidebar();
     <?php endif; ?>
 </div>
 
+<?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
 <!-- Add Goal Modal -->
-<div class="modal fade" id="addGoalModal" tabindex="-1">
+<div class="modal fade" id="addGoalModal" tabindex="-1" aria-labelledby="addGoalModalLabel">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content glass-panel border-0">
             <div class="modal-header border-0">
-                <h5 class="modal-title fw-bold">New Financial Goal</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                <h5 class="modal-title fw-bold" id="addGoalModalLabel">New Financial Goal</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <form method="POST">
@@ -242,7 +264,7 @@ Layout::sidebar();
                     <input type="hidden" name="action" value="add_goal">
                     <div class="mb-3">
                         <label for="goalName" class="form-label">Goal Name</label>
-                        <input type="text" name="name" id="goalName" class="form-control"
+                        <input type="text" name="name" id="goalName" class="form-control" maxlength="100"
                             placeholder="e.g. New Car, Europe Trip..." required>
                     </div>
                     <div class="mb-3">
@@ -260,12 +282,12 @@ Layout::sidebar();
                     <div class="row g-3 mb-3">
                         <div class="col-6">
                             <label for="targetAmount" class="form-label">Target Amount</label>
-                            <input type="number" name="target_amount" id="targetAmount" class="form-control"
+                            <input type="number" step="0.01" min="0.01" max="99999999.99" name="target_amount" id="targetAmount" class="form-control"
                                 placeholder="10000" required>
                         </div>
                         <div class="col-6">
                             <label for="currentSaved" class="form-label">Already Saved</label>
-                            <input type="number" name="current_saved" id="currentSaved" class="form-control" value="0">
+                            <input type="number" step="0.01" min="0" max="99999999.99" name="current_saved" id="currentSaved" class="form-control" value="0">
                         </div>
                     </div>
                     <div class="mb-3">
@@ -280,5 +302,6 @@ Layout::sidebar();
         </div>
     </div>
 </div>
+<?php endif; ?>
 
 <?php Layout::footer(); ?>

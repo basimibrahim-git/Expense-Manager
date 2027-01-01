@@ -53,9 +53,23 @@ foreach ($records as $record) {
     $total_income += (float) $record['amount'] * $rates[$cur];
 }
 
+// Previous/next month for the header arrows, kept inside the years the page accepts
+$can_edit = ($_SESSION['permission'] ?? 'edit') !== 'read_only';
+$month_ts = mktime(0, 0, 0, $month, 1, $year);
+$prev_ts = ($month === 1 && $year === 2000) ? null : mktime(0, 0, 0, $month - 1, 1, $year);
+$next_ts = ($month === 12 && $year === 2100) ? null : mktime(0, 0, 0, $month + 1, 1, $year);
+
+// Years for the filter: last year to next year, years that have income, and the selected year
+$stmt = $pdo->prepare("SELECT DISTINCT YEAR(income_date) FROM income WHERE tenant_id = ?");
+$stmt->execute([$_SESSION['tenant_id']]);
+$this_year = (int) date('Y');
+$year_options = array_unique(array_merge([$this_year - 1, $this_year, $this_year + 1, $year], array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN))));
+sort($year_options);
+
 Layout::header();
 Layout::sidebar();
 ?>
+<link rel="stylesheet" href="assets/css/income.css?v=<?php echo (int) @filemtime(__DIR__ . '/assets/css/income.css'); ?>">
 
 <!-- Premium Header Banner -->
 <div class="row mb-4">
@@ -66,29 +80,37 @@ Layout::sidebar();
                     <a href="income.php?year=<?php echo $year; ?>" class="text-decoration-none text-white-50 small mb-1 d-inline-block">
                         <i class="fa-solid fa-arrow-left"></i> Back to Yearly Map
                     </a>
-                    <h1 class="h2 fw-bold text-white mb-0"><?php echo date('F Y', mktime(0, 0, 0, $month, 1, $year)); ?> Deposits</h1>
+                    <h1 class="h2 fw-bold text-white mb-0"><?php echo date('F Y', $month_ts); ?> Deposits</h1>
                     <p class="text-white-50 mb-0">Overview of income streams, salary deposits, and investments.</p>
                 </div>
-                <div class="d-flex align-items-center gap-2">
-                    <form class="d-flex gap-2 me-2" method="GET">
-                        <select name="month" class="form-select form-select-sm rounded-pill px-3" style="width: 130px;">
+                <div class="income-month-nav">
+                    <?php if ($prev_ts): ?>
+                        <a href="?month=<?php echo date('n', $prev_ts); ?>&amp;year=<?php echo date('Y', $prev_ts); ?>" class="income-nav-prev btn btn-light btn-icon rounded-circle"
+                            aria-label="Previous month, <?php echo date('F Y', $prev_ts); ?>"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></a>
+                    <?php endif; ?>
+                    <form class="income-nav-form" method="GET">
+                        <select name="month" class="form-select form-select-sm rounded-pill ps-3" aria-label="Month">
                             <?php for ($m = 1; $m <= 12; $m++): ?>
                                 <option value="<?php echo $m; ?>" <?php echo $month == $m ? 'selected' : ''; ?>>
                                     <?php echo date('F', mktime(0, 0, 0, $m, 1)); ?>
                                 </option>
                             <?php endfor; ?>
                         </select>
-                        <select name="year" class="form-select form-select-sm rounded-pill px-3" style="width: 100px;">
-                            <?php for ($y = date('Y') - 1; $y <= date('Y') + 1; $y++): ?>
+                        <select name="year" class="form-select form-select-sm rounded-pill ps-3" aria-label="Year">
+                            <?php foreach ($year_options as $y): ?>
                                 <option value="<?php echo $y; ?>" <?php echo $year == $y ? 'selected' : ''; ?>>
                                     <?php echo $y; ?>
                                 </option>
-                            <?php endfor; ?>
+                            <?php endforeach; ?>
                         </select>
-                        <button type="submit" class="btn btn-sm btn-light rounded-pill px-3">Go</button>
+                        <button type="submit" class="btn btn-sm btn-light rounded-pill px-3" aria-label="Go to the chosen month">Go</button>
                     </form>
-                    <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
-                        <a href="add_income.php?month=<?php echo $month; ?>&year=<?php echo $year; ?>" class="btn btn-light text-success fw-bold rounded-pill px-3 shadow-sm">
+                    <?php if ($next_ts): ?>
+                        <a href="?month=<?php echo date('n', $next_ts); ?>&amp;year=<?php echo date('Y', $next_ts); ?>" class="income-nav-next btn btn-light btn-icon rounded-circle"
+                            aria-label="Next month, <?php echo date('F Y', $next_ts); ?>"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></a>
+                    <?php endif; ?>
+                    <?php if ($can_edit): ?>
+                        <a href="add_income.php?month=<?php echo $month; ?>&amp;year=<?php echo $year; ?>" class="income-nav-add btn btn-light text-success fw-bold rounded-pill px-3 shadow-sm">
                             <i class="fa-solid fa-plus me-1"></i> Add
                         </a>
                     <?php endif; ?>
@@ -111,6 +133,17 @@ Layout::sidebar();
     </div>
 </div>
 
+<?php if (empty($records)): ?>
+<div class="glass-panel-premium text-center py-5 px-3">
+    <i class="fa-solid fa-money-bill-trend-up fa-3x mb-3 d-block text-muted opacity-25" aria-hidden="true"></i>
+    <p class="text-muted mb-0">No income entries logged for this month.</p>
+    <?php if ($can_edit): ?>
+        <a href="add_income.php?month=<?php echo $month; ?>&amp;year=<?php echo $year; ?>" class="btn btn-success rounded-pill px-4 mt-3">
+            <i class="fa-solid fa-plus me-1" aria-hidden="true"></i> Add income
+        </a>
+    <?php endif; ?>
+</div>
+<?php else: ?>
 <div class="glass-panel-premium overflow-hidden border-0 shadow-sm">
     <form id="bulkActionForm" method="POST">
         <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
@@ -118,37 +151,35 @@ Layout::sidebar();
         <input type="hidden" name="new_category" id="bulkCategoryInput">
 
         <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0" style="border-collapse: collapse;">
+            <table class="income-table table table-hover align-middle mb-0" aria-label="Income for <?php echo date('F Y', $month_ts); ?>">
                 <thead>
-                    <tr style="border-bottom: 2px solid rgba(0,0,0,0.05);">
-                        <th class="ps-4 py-3" style="width: 40px; background: transparent;">
-                            <input type="checkbox" class="form-check-input" id="selectAll">
-                        </th>
-                        <th class="py-3" style="background: transparent;">Source</th>
-                        <th style="background: transparent;">Category</th>
-                        <th style="background: transparent;">Amount</th>
-                        <th style="background: transparent;">Received On</th>
-                        <th class="text-end pe-4" style="background: transparent;">Actions</th>
+                    <tr>
+                        <?php if ($can_edit): ?>
+                            <th scope="col" class="income-cell-check ps-4 py-3">
+                                <input type="checkbox" class="form-check-input" id="selectAll" aria-label="Select all income entries">
+                                <label for="selectAll" class="income-select-all" aria-hidden="true">Select all</label>
+                            </th>
+                        <?php endif; ?>
+                        <th scope="col" class="py-3<?php echo $can_edit ? '' : ' ps-4'; ?>">Source</th>
+                        <th scope="col">Category</th>
+                        <th scope="col">Amount</th>
+                        <th scope="col">Received On</th>
+                        <th scope="col" class="text-end pe-4">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
-                    <?php if (empty($records)): ?>
-                        <tr>
-                            <td colspan="6" class="text-center py-5 text-muted">
-                                <i class="fa-solid fa-money-bill-trend-up fa-3x mb-3 d-block opacity-25"></i>
-                                No income entries logged for this month.
-                            </td>
-                        </tr>
-                    <?php else: ?>
                         <?php foreach ($records as $record): ?>
-                            <tr class="hover-lift-row" style="border-bottom: 1px solid rgba(0,0,0,0.03); transition: background 0.2s;">
-                                <td class="ps-4">
-                                    <input type="checkbox" name="ids[]" value="<?php echo (int) $record['id']; ?>" class="form-check-input row-checkbox">
-                                </td>
-                                <td class="fw-bold text-dark">
+                            <tr class="hover-lift-row<?php echo $can_edit ? '' : ' income-row-readonly'; ?>">
+                                <?php if ($can_edit): ?>
+                                    <td class="income-cell-check ps-4">
+                                        <input type="checkbox" name="ids[]" value="<?php echo (int) $record['id']; ?>" class="form-check-input row-checkbox"
+                                            aria-label="<?php echo Html::e('Select ' . $record['source']); ?>">
+                                    </td>
+                                <?php endif; ?>
+                                <td class="income-cell-source fw-bold text-body<?php echo $can_edit ? '' : ' ps-4'; ?>">
                                     <?php echo htmlspecialchars($record['source']); ?>
                                 </td>
-                                <td>
+                                <td class="income-cell-category">
                                     <?php
                                     $badge_style = "bg-primary-subtle text-primary";
                                     if (stripos($record['category'], 'salary') !== false) $badge_style = "bg-success-subtle text-success";
@@ -160,7 +191,7 @@ Layout::sidebar();
                                         <?php echo htmlspecialchars($record['category'] ?? 'General'); ?>
                                     </span>
                                 </td>
-                                <td class="fw-bold text-success">
+                                <td class="income-cell-amount fw-bold text-success">
                                     <span><?php echo Html::e($record['currency']); ?></span>
                                     <span class="blur-sensitive"><?php echo number_format($record['amount'], 2); ?></span>
                                     <?php if (strtoupper($record['currency']) !== 'AED'): ?>
@@ -169,41 +200,41 @@ Layout::sidebar();
                                         </div>
                                     <?php endif; ?>
                                 </td>
-                                <td class="text-muted small">
+                                <td class="income-cell-date text-muted small">
                                     <?php echo date('d M Y', strtotime($record['income_date'])); ?>
                                 </td>
-                                <td class="text-end pe-4">
-                                    <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
-                                        <div class="btn-group btn-group-sm">
-                                            <a href="edit_income.php?id=<?php echo (int) $record['id']; ?>" class="btn btn-sm btn-link text-muted me-1"><i class="fa-solid fa-pen"></i></a>
-                                            <button type="button" class="btn btn-sm btn-link text-danger border-0 p-0" data-onclick="confirmDelete" data-args="<?php echo Html::args((int) $record['id'], $record['source']); ?>">
-                                                <i class="fa-solid fa-trash"></i>
+                                <td class="income-cell-actions text-end pe-4">
+                                    <?php if ($can_edit): ?>
+                                        <div class="d-inline-flex">
+                                            <a href="edit_income.php?id=<?php echo (int) $record['id']; ?>" class="btn btn-sm btn-link btn-icon text-muted" aria-label="<?php echo Html::e('Edit ' . $record['source']); ?>"><i class="fa-solid fa-pen" aria-hidden="true"></i></a>
+                                            <button type="button" class="btn btn-sm btn-link btn-icon text-danger" aria-label="<?php echo Html::e('Delete ' . $record['source']); ?>" data-onclick="confirmDelete" data-args="<?php echo Html::args((int) $record['id'], $record['source']); ?>">
+                                                <i class="fa-solid fa-trash" aria-hidden="true"></i>
                                             </button>
                                         </div>
                                     <?php else: ?>
-                                        <i class="fa-solid fa-lock text-muted small" title="Read Only"></i>
+                                        <i class="fa-solid fa-lock text-muted small" role="img" aria-label="Read only" title="Read Only"></i>
                                     <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
-                    <?php endif; ?>
                 </tbody>
             </table>
         </div>
     </form>
 </div>
+<?php endif; ?>
 
 <!-- Bulk Action Floating Bar -->
-<?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
-    <div id="bulkActionBar" class="position-fixed bottom-0 start-50 translate-middle-x mb-4 shadow-lg glass-panel-premium p-3 d-none animate__animated animate__fadeInUp" style="z-index: 1050; border-radius: 50px; min-width: 350px;">
-        <div class="d-flex align-items-center justify-content-between gap-4 px-2">
+<?php if ($can_edit): ?>
+    <div id="bulkActionBar" role="region" aria-label="Actions for selected income" class="income-bulk-bar position-fixed bottom-0 start-50 translate-middle-x mb-4 shadow-lg glass-panel-premium p-3 d-none animate__animated animate__fadeInUp" style="z-index: 1050;">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 gap-md-4 px-2">
             <div>
                 <span id="selectedCount" class="badge bg-success rounded-pill me-2">0</span>
                 <span class="fw-bold small">Selected</span>
             </div>
             <div class="d-flex gap-2">
                 <div class="dropdown">
-                    <button class="btn btn-sm btn-outline-success dropdown-toggle rounded-pill" type="button" data-bs-toggle="dropdown">
+                    <button class="btn btn-sm btn-outline-success dropdown-toggle rounded-pill" type="button" data-bs-toggle="dropdown" aria-expanded="false">
                         Change Category
                     </button>
                     <ul class="dropdown-menu border-0 shadow">
@@ -227,7 +258,9 @@ Layout::sidebar();
     const bulkActionForm = document.getElementById('bulkActionForm');
 
     function updateBulkBar() {
+        if (!bulkActionBar) return; // read-only view has no bulk bar
         const checkedCount = document.querySelectorAll('.row-checkbox:checked').length;
+        document.body.classList.toggle('bulk-bar-open', checkedCount > 0);
         if (checkedCount > 0) {
             bulkActionBar.classList.remove('d-none');
             selectedCount.textContent = checkedCount;
@@ -246,6 +279,7 @@ Layout::sidebar();
     checkboxes.forEach(cb => {
         cb.addEventListener('change', updateBulkBar);
     });
+    updateBulkBar(); // the browser may restore ticked boxes on reload
 
     function clearSelection() {
         checkboxes.forEach(cb => cb.checked = false);
@@ -253,16 +287,26 @@ Layout::sidebar();
         updateBulkBar();
     }
 
-    function submitBulkChange(category) {
-        if (confirm(`Change category to "${category}" for all selected items?`)) {
-            bulkCategoryInput.value = category;
-            bulkActionForm.submit();
+    // The shared dialog from assets/js/app.js, or the browser's own when that file did not load
+    function askFirst(message, buttonLabel, onConfirm) {
+        if (typeof window.askConfirm === 'function') {
+            window.askConfirm(message, buttonLabel, onConfirm);
+        } else if (window.confirm(message)) {
+            onConfirm();
         }
     }
 
+    function submitBulkChange(category) {
+        const count = document.querySelectorAll('.row-checkbox:checked').length;
+        if (count === 0) return;
+        askFirst(`Change category to "${category}" for ${count} selected ${count === 1 ? 'entry' : 'entries'}?`, 'Change', function () {
+            bulkCategoryInput.value = category;
+            bulkActionForm.submit();
+        });
+    }
+
     function confirmDelete(id, source) {
-        // askConfirm (assets/js/app.js) shows the message with textContent
-        window.askConfirm(`Are you sure you want to delete income from "${source}"? This cannot be undone.`, 'Delete', function () {
+        askFirst(`Are you sure you want to delete income from "${source}"? This cannot be undone.`, 'Delete', function () {
             document.getElementById('deleteId').value = id;
             document.getElementById('deleteForm').submit();
         });

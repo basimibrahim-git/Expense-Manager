@@ -85,7 +85,7 @@ if ($ready && $can_edit) {
     }
     $stmt = $pdo->prepare("SELECT description, category, COUNT(*) AS uses
                            FROM expenses
-                           WHERE tenant_id = ? AND expense_date >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH)
+                           WHERE tenant_id = ? AND amount > 0 AND expense_date >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH)
                            GROUP BY description, category
                            ORDER BY uses DESC, description ASC
                            LIMIT 200");

@@ -7,7 +7,7 @@ $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || $_SERVER
 session_set_cookie_params([
     'lifetime' => 0,
     'path' => '/',
-    'domain' => $_SERVER['HTTP_HOST'] ?? '',
+    'domain' => '', // host only; a Host header with a port would make the browser drop the cookie
     'secure' => $secure,
     'httponly' => true,
     'samesite' => 'Lax'
@@ -45,6 +45,65 @@ function writeEnvFile($path, $data)
     return file_put_contents($path, $content);
 }
 
+/**
+ * Why this server cannot run the app, or null when it can.
+ */
+function serverProblem()
+{
+    if (PHP_VERSION_ID < 80100) {
+        return 'PHP 8.1 or newer is required (this server runs ' . PHP_VERSION . ').';
+    }
+    $missing = array_filter(['pdo_mysql', 'curl', 'mbstring', 'openssl'], function ($ext) {
+        return !extension_loaded($ext);
+    });
+    return $missing ? 'Missing PHP extensions: ' . implode(', ', $missing) . '.' : null;
+}
+
+/**
+ * Split an SQL file into single statements. Semicolons inside quotes, backticks and comments do not
+ * end a statement, and comments are dropped. DELIMITER (stored routines) is not supported.
+ *
+ * @return string[]
+ */
+function splitSql($sql)
+{
+    $sql = preg_replace('/^\xEF\xBB\xBF/', '', $sql);
+    $pattern = '~(?<quoted>\'(?:[^\'\\\\]|\\\\.|\'\')*+\'|"(?:[^"\\\\]|\\\\.|"")*+"|`[^`]*+`)'
+        . '|(?<comment>--(?=\s|$)[^\n]*+|\#[^\n]*+|/\*(?!!).*?\*/)'
+        . '|(?<end>;)|(?<other>[^\'"`;\#/-]++|.)~s';
+    if (!preg_match_all($pattern, $sql, $tokens, PREG_SET_ORDER)) {
+        return [];
+    }
+    $statements = [];
+    $current = '';
+    foreach ($tokens as $token) {
+        if (($token['end'] ?? '') !== '') {
+            $statements[] = trim($current);
+            $current = '';
+        } elseif (($token['comment'] ?? '') !== '') {
+            $current .= ' ';
+        } else {
+            $current .= $token[0];
+        }
+    }
+    $statements[] = trim($current);
+    return array_values(array_filter($statements, function ($statement) {
+        return $statement !== '';
+    }));
+}
+
+/**
+ * Run one statement and discard its result. Not exec(): a statement that returns rows, such as
+ * EXECUTE of a prepared SELECT, would leave them pending and make the next statement fail.
+ */
+function runSql(PDO $pdo, $sql)
+{
+    $result = $pdo->query($sql);
+    if ($result !== false) {
+        $result->closeCursor();
+    }
+}
+
 // 1. Handle Form Submission
 $step = isset($_POST['step']) ? intval($_POST['step']) : 1;
 $error = "";
@@ -58,8 +117,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $user = trim($_POST['db_user']);
         $pass = $_POST['db_pass'];
         $appUrl = rtrim(trim($_POST['app_url'] ?? ''), '/');
-        if ($appUrl !== '' && (!filter_var($appUrl, FILTER_VALIDATE_URL) || !preg_match('#^https?://#i', $appUrl))) {
+        $timezone = (string) ($_POST['app_timezone'] ?? '');
+        if (!in_array($timezone, timezone_identifiers_list(), true)) {
+            $timezone = 'Asia/Dubai';
+        }
+        $problem = serverProblem();
+        if ($problem !== null) {
+            $error = $problem;
+        } elseif ($appUrl !== '' && (!filter_var($appUrl, FILTER_VALIDATE_URL) || !preg_match('#^https?://#i', $appUrl))) {
             $error = "Application URL must start with http:// or https://";
+        } elseif (preg_match('/[\x00-\x1F\x7F]/', $host . $name . $user . $pass . $appUrl)) {
+            $error = "The values must not contain line breaks or other control characters.";
+        } elseif ($pass !== trim($pass, "\"'")) {
+            // config.php strips every quote from both ends of a value in .env
+            $error = "The database password must not start or end with a quote character. Please choose another one.";
+        }
+        if ($error !== '') {
             $step = 1;
         }
 
@@ -68,17 +141,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $dsn = "mysql:host=$host;dbname=$name;charset=utf8mb4";
             $pdo = new PDO($dsn, $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 
+            // The migrations use ADD COLUMN IF NOT EXISTS, which MySQL does not support
+            $version = (string) $pdo->query('SELECT VERSION()')->fetchColumn();
+            $isMariaDb = stripos($version, 'mariadb') !== false;
+            if (!$isMariaDb || version_compare(preg_replace('/^5\.5\.5-/', '', $version), '10.3', '<')) {
+                throw new RuntimeException("MariaDB 10.3 or newer is required. This database server reports: $version");
+            }
+
             // Save to .env
             $envData = [
                 'DB_HOST' => $host,
                 'DB_NAME' => $name,
                 'DB_USER' => $user,
-                'DB_PASS' => '"' . str_replace('"', '\"', $pass) . '"', // Escape quotes
-                'APP_TIMEZONE' => $_POST['app_timezone'] ?? 'Asia/Dubai',
-                'APP_URL' => $appUrl
+                'DB_PASS' => '"' . $pass . '"', // config.php does no unescaping, so nothing is escaped here
+                // "production" redirects every request to HTTPS
+                'APP_ENV' => stripos($appUrl, 'http://') === 0 ? 'development' : 'production',
+                'APP_TIMEZONE' => $timezone,
+                'APP_URL' => $appUrl,
+                'CRON_SECRET' => bin2hex(random_bytes(32))
             ];
 
             if (writeEnvFile($envFile, $envData)) {
+                @chmod($envFile, 0640); // holds the database password
                 // Determine base URL for next step redirect if needed,
                 // but we carry state via session or hidden inputs.
                 // For simplicity, we just move to next step in UI.
@@ -99,6 +183,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $error = "Connection Failed: Could not find Database Host.";
             }
             $step = 1;
+        } catch (RuntimeException $e) {
+            $error = $e->getMessage();
+            $step = 1;
         }
     } elseif ($step === 3) {
         // Table Creation Step
@@ -107,9 +194,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $step = 1;
             $error = "Session expired. Please start again.";
         } else {
+            $current = 'base tables'; // named in the error message
             try {
                 $dsn = "mysql:host={$envData['DB_HOST']};dbname={$envData['DB_NAME']};charset=utf8mb4";
-                $pdo = new PDO($dsn, $envData['DB_USER'], trim($envData['DB_PASS'], '"'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                $pdo = new PDO($dsn, $envData['DB_USER'], substr($envData['DB_PASS'], 1, -1), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 
                 // DATA TABLES
                 $queries = [
@@ -469,29 +557,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         FOREIGN KEY (trip_id) REFERENCES trips(id) ON DELETE CASCADE,
                         FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
-                    )",
-                    "CREATE TABLE IF NOT EXISTS expenses_archive LIKE expenses",
-                    "CREATE TABLE IF NOT EXISTS income_archive LIKE income"
+                    )"
                 ];
 
                 foreach ($queries as $sql) {
-                    $pdo->exec($sql);
+                    runSql($pdo, $sql);
                 }
 
                 // Bring the base schema up to date with every release migration, oldest first
                 // (they are idempotent: IF NOT EXISTS everywhere). Keeps fresh installs identical
-                // to upgraded ones without copying each table definition here.
-                foreach (glob($rootDir . '/migrations/20*.sql') ?: [] as $migration) {
-                    $migrationSql = preg_replace('/^\s*--.*$/m', '', (string) file_get_contents($migration));
-                    foreach (array_filter(array_map('trim', explode(';', $migrationSql))) as $statement) {
-                        $pdo->exec($statement);
+                // to upgraded ones without copying each table definition here. The names start with
+                // the date; files of the same date do not depend on each other and run by name.
+                $migrations = glob($rootDir . '/migrations/20*.sql') ?: [];
+                if (!$migrations) {
+                    throw new RuntimeException('No migration files found');
+                }
+                sort($migrations, SORT_STRING);
+                foreach ($migrations as $migration) {
+                    $current = 'migrations/' . basename($migration);
+                    $migrationSql = file_get_contents($migration);
+                    if ($migrationSql === false) {
+                        throw new RuntimeException('Could not read the file');
+                    }
+                    foreach (splitSql($migrationSql) as $statement) {
+                        runSql($pdo, $statement);
                     }
                 }
+
+                // Last, so the copies also have the columns added by the migrations
+                $current = 'archive tables';
+                runSql($pdo, "CREATE TABLE IF NOT EXISTS expenses_archive LIKE expenses");
+                runSql($pdo, "CREATE TABLE IF NOT EXISTS income_archive LIKE income");
 
                 $step = 4; // Move to Account Creation
 
             } catch (Exception $e) {
-                $error = "Schema Creation Failed. Please check database permissions.";
+                error_log("Installer failed at $current: " . $e->getMessage());
+                $error = "Schema creation failed at: $current. The database user needs CREATE, ALTER, INDEX, DROP and "
+                    . "REFERENCES rights. The exact message is in the PHP error log. You can try again after fixing it.";
                 $step = 3; // Retry
             }
         }
@@ -523,7 +626,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $step = 4;
         } else try {
             $dsn = "mysql:host={$envData['DB_HOST']};dbname={$envData['DB_NAME']};charset=utf8mb4";
-            $pdo = new PDO($dsn, $envData['DB_USER'], trim($envData['DB_PASS'], '"'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $pdo = new PDO($dsn, $envData['DB_USER'], substr($envData['DB_PASS'], 1, -1), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 
             // Check if user exists
             $stmt = $pdo->prepare("SELECT COUNT(*) FROM users WHERE email = ?");
@@ -546,10 +649,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $step = 5;
                 // Write secondary install lock file
                 file_put_contents($installLockFile, date('c'));
-                unset($_SESSION['install_in_progress']);
+                unset($_SESSION['install_in_progress'], $_SESSION['db_config']);
             }
 
         } catch (Exception $e) {
+            error_log('Installer could not create the account: ' . $e->getMessage());
             $error = "Account Setup Failed. Please try again.";
             $step = 4;
         }
@@ -709,7 +813,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 <input type="url" name="app_url" id="app_url" class="form-control form-control-lg"
                                     placeholder="https://yourdomain.com/expenses"
                                     value="<?php echo htmlspecialchars(($secure ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? '') . rtrim(dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '')), '/' . chr(92)), ENT_QUOTES); ?>" required>
-                                <div class="form-text">Public address of the app (include any sub-folder). Used in emailed links.</div>
+                                <div class="form-text">Public address of the app, used in emailed links. The app runs at the domain root
+                                    or in a folder named <code>/expenses/</code>. An https:// address turns on the redirect to HTTPS.</div>
                             </div>
 
                             <div class="mb-4">
@@ -784,8 +889,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             </div>
 
                             <div class="d-flex justify-content-between align-items-center mb-3">
-                                <span class="text-muted small">Need more users? You can add them later manually directly in
-                                    DB or we can build an invite system.</span>
+                                <span class="text-muted small">Need more users? Add them after signing in, under
+                                    Administration &gt; Family Settings.</span>
                             </div>
 
                             <button type="submit" class="btn btn-primary w-100 py-3 fw-bold shadow">
@@ -802,23 +907,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 <h3 class="fw-bold text-success">Installation Complete!</h3>
                                 <p class="text-muted mb-4">Your Expense Manager is ready to use.</p>
 
-                                <a href="../dashboard.php" class="btn btn-dark btn-lg w-100 py-3 fw-bold shadow mb-3"
-                                    onclick="cleanup()">
-                                    Go to Dashboard <i class="fa-solid fa-rocket ms-2"></i>
+                                <a href="finish_install.php" class="btn btn-dark btn-lg w-100 py-3 fw-bold shadow mb-3">
+                                    Go to Sign In <i class="fa-solid fa-rocket ms-2"></i>
                                 </a>
-                                <p class="text-danger small"><i class="fa-solid fa-shield-halved me-1"></i> Installer will
-                                    self-destruct after you leave.</p>
+                                <p class="text-danger small"><i class="fa-solid fa-shield-halved me-1"></i> This button also
+                                    deletes the installer scripts. Please delete what is left of the
+                                    <code>install/</code> folder yourself.</p>
                             </div>
-
-                            <script nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>">
-                                function cleanup() {
-                                    // Trigger cleanup via beacon or simple timeout fetch
-                                    // Since we are redirecting, we can attempt a sync fetch or
-                                    // more reliably, let the user click and WE perform the action via a separate tiny script?
-                                    // OR: We can just use a PHP script as the target of the link that deletes files then redirects.
-                                    window.location.href = "finish_install.php";
-                                }
-                            </script>
                         <?php endif; ?>
 
                     </form>

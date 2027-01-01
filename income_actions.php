@@ -64,10 +64,14 @@ function fxPrewarm(PDO $pdo, int $tenantId, array $currencies = []): void
  * Move a bank balance by an income row ($sign +1 = credit, -1 = reverse), in the bank's currency.
  * $row needs amount, currency, income_date; a stored balance_amount (the bank-currency amount
  * credited at the time) is reused as-is so a reversal ignores today's rate. $applied receives the amount moved.
+ * Call inside a transaction.
  */
 function incomeMoveBalance(PDO $pdo, int $tenantId, int $userId, int $bankId, array $row, int $sign, ?float &$applied = null): bool
 {
-    $bank = BalanceHelper::bank($pdo, $tenantId, $bankId);
+    // Locked before its currency is used, so a currency change at the same moment cannot interfere
+    $stmt = $pdo->prepare("SELECT currency FROM banks WHERE id = ? AND tenant_id = ? FOR UPDATE");
+    $stmt->execute([$bankId, $tenantId]);
+    $bank = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$bank) {
         return false;
     }
@@ -263,7 +267,11 @@ if ($action == 'add_income' && $_SERVER['REQUEST_METHOD'] == 'POST') {
 } elseif ($action == 'bulk_change_category' && $_SERVER['REQUEST_METHOD'] == 'POST' && isset($_POST['ids']) && is_array($_POST['ids'])) {
     $ids = array_slice(array_filter(array_map('intval', $_POST['ids'])), 0, 500);
     $category = trim((string) ($_POST['category'] ?? ''));
-    if (!empty($ids) && Categories::isIncome($category)) {
+    if (!Categories::isIncome($category)) {
+        $redirect = SecurityHelper::getSafeRedirect($_SERVER['HTTP_REFERER'] ?? null, 'income.php');
+        Flash::redirect(incomeCleanUrl($redirect), 'error', 'Invalid category');
+    }
+    if (!empty($ids)) {
         $placeholders = str_repeat('?,', count($ids) - 1) . '?';
         $stmt = $pdo->prepare("UPDATE income SET category = ? WHERE id IN ($placeholders) AND tenant_id = ?");
         $stmt->execute(array_merge([$category], $ids, [$tenant_id]));
@@ -333,9 +341,16 @@ if ($action == 'add_income' && $_SERVER['REQUEST_METHOD'] == 'POST') {
 
         // Reverse the original credit and re-apply the new amount to the same bank.
         // If the reversal fails (bank removed) the link is dropped; legacy rows (NULL) are left alone.
+        // An edit that leaves the money unchanged moves nothing: re-applying it at today's rate
+        // would change the balance.
+        $sameMoney = abs((float) $current['amount'] - $amount) < 0.005
+            && strtoupper((string) ($current['currency'] ?: 'AED')) === $currency;
         $balance_bank_id = null;
         $balance_amount = null;
-        if ($current['balance_bank_id'] !== null) {
+        if ($current['balance_bank_id'] !== null && $sameMoney) {
+            $balance_bank_id = (int) $current['balance_bank_id'];
+            $balance_amount = $current['balance_amount'];
+        } elseif ($current['balance_bank_id'] !== null) {
             $bankId = (int) $current['balance_bank_id'];
             if (incomeMoveBalance($pdo, (int) $tenant_id, (int) $user_id, $bankId, $current, -1)) {
                 $newRow = ['amount' => $amount, 'currency' => $currency, 'income_date' => $date];

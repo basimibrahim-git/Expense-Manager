@@ -94,7 +94,7 @@ Layout::sidebar();
         <a href="lean_accounts.php" class="btn btn-sm btn-light rounded-pill px-3 shadow-sm mb-2 hover-lift">
             <i class="fa-solid fa-arrow-left me-1"></i> Open Banking
         </a>
-        <h1 class="h3 fw-bold mb-1 text-dark">Connect a Bank</h1>
+        <h1 class="h3 fw-bold mb-1">Connect a Bank</h1>
         <p class="text-muted mb-0">Link your UAE bank securely through Lean. Balances sync automatically and transactions wait for your review.</p>
     </div>
 
@@ -103,14 +103,14 @@ Layout::sidebar();
             <?php if (!$configured): ?>
                 <div class="glass-panel-premium p-5 text-center">
                     <i class="fa-solid fa-plug-circle-xmark fa-3x text-muted opacity-50 mb-3"></i>
-                    <h5 class="fw-bold text-dark">Open banking is not configured</h5>
+                    <h5 class="fw-bold text-body">Open banking is not configured</h5>
                     <p class="text-muted small mb-0">The administrator has not set up the Lean integration for this site yet. You can keep recording balances manually under My Banks.</p>
                 </div>
 
             <?php elseif (!$can_manage): ?>
                 <div class="glass-panel-premium p-5 text-center">
                     <i class="fa-solid fa-user-shield fa-3x text-muted opacity-50 mb-3"></i>
-                    <h5 class="fw-bold text-dark">Ask your family admin</h5>
+                    <h5 class="fw-bold text-body">Ask your family admin</h5>
                     <p class="text-muted small mb-3">Only a family admin can connect or disconnect bank accounts.</p>
                     <a href="lean_accounts.php" class="btn btn-outline-primary rounded-pill px-4">View connected banks</a>
                 </div>
@@ -118,7 +118,7 @@ Layout::sidebar();
             <?php elseif ($ret_failed): ?>
                 <div class="glass-panel-premium p-5 text-center">
                     <i class="fa-solid fa-circle-xmark fa-3x text-danger opacity-75 mb-3"></i>
-                    <h5 class="fw-bold text-dark">The bank connection was not completed</h5>
+                    <h5 class="fw-bold text-body">The bank connection was not completed</h5>
                     <p class="text-muted small mb-1">Status: <?php echo Html::e($ret_code); ?></p>
                     <?php if ($ret_info !== ''): ?>
                         <p class="text-muted small"><?php echo Html::e($ret_info); ?></p>
@@ -128,8 +128,8 @@ Layout::sidebar();
 
             <?php elseif ($returned): ?>
                 <div class="glass-panel-premium p-5 text-center">
-                    <div class="spinner-border text-primary mb-3" role="status"></div>
-                    <h5 class="fw-bold text-dark">Finishing your bank connection…</h5>
+                    <div class="spinner-border text-primary mb-3" role="status"><span class="visually-hidden">Loading</span></div>
+                    <h5 class="fw-bold text-body">Finishing your bank connection…</h5>
                     <p class="text-muted small mb-3">This takes a few seconds.</p>
                     <form id="leanLinkForm" method="POST" action="lean_actions.php" data-auto-finish="1">
                         <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
@@ -142,7 +142,7 @@ Layout::sidebar();
             <?php elseif ($error !== null): ?>
                 <div class="glass-panel-premium p-5 text-center">
                     <i class="fa-solid fa-triangle-exclamation fa-3x text-warning mb-3"></i>
-                    <h5 class="fw-bold text-dark">Could not start the connection</h5>
+                    <h5 class="fw-bold text-body">Could not start the connection</h5>
                     <p class="text-muted small mb-3"><?php echo Html::e($error); ?></p>
                     <a href="lean_connect.php" class="btn btn-primary rounded-pill px-4">Try again</a>
                 </div>
@@ -150,11 +150,11 @@ Layout::sidebar();
             <?php else: ?>
                 <div class="glass-panel-premium p-4 p-md-5">
                     <div class="d-flex align-items-center mb-4">
-                        <div class="rounded-circle bg-primary bg-opacity-10 text-primary d-flex align-items-center justify-content-center me-3" style="width:56px;height:56px;">
+                        <div class="rounded-circle bg-primary bg-opacity-10 text-primary d-flex align-items-center justify-content-center me-3 flex-shrink-0" style="width:56px;height:56px;">
                             <i class="fa-solid fa-building-columns fa-lg"></i>
                         </div>
                         <div>
-                            <h5 class="fw-bold mb-0 text-dark">Secure bank link</h5>
+                            <h5 class="fw-bold mb-0 text-body">Secure bank link</h5>
                             <small class="text-muted">Powered by Lean · UAE Open Finance<?php echo LeanClient::isSandbox() ? ' · Sandbox' : ''; ?></small>
                         </div>
                     </div>

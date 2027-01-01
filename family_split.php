@@ -184,7 +184,7 @@ Layout::sidebar();
 ?>
 
 <style>
-    .split-transfer { border-bottom: 1px solid rgba(0,0,0,0.05); }
+    .split-transfer { border-bottom: 1px solid var(--bs-border-color, rgba(0,0,0,0.05)); }
     .split-transfer:last-child { border-bottom: 0; }
     .split-arrow { color: var(--bs-secondary-color, #6c757d); }
 </style>
@@ -195,7 +195,7 @@ Layout::sidebar();
         <div class="gradient-card-info p-4 rounded-4 shadow-sm position-relative overflow-hidden">
             <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
                 <div>
-                    <h1 class="h2 fw-bold text-white mb-1"><i class="fa-solid fa-people-arrows me-2"></i>Family Split</h1>
+                    <h1 class="h3 fw-bold mb-1 text-white">Family Split</h1>
                     <p class="text-white-50 mb-0">Who owes whom for shared expenses, and the settlements that cleared them.</p>
                 </div>
                 <div class="text-md-end">
@@ -229,13 +229,13 @@ Layout::sidebar();
                     <div class="split-transfer d-flex align-items-center justify-content-between gap-2 py-2">
                         <div>
                             <span class="fw-bold"><?php echo Html::e($memberName($t['from'])); ?></span>
-                            <i class="fa-solid fa-arrow-right mx-2 split-arrow"></i>
+                            <i class="fa-solid fa-arrow-right mx-2 split-arrow" aria-hidden="true"></i><span class="visually-hidden">owes</span>
                             <span class="fw-bold"><?php echo Html::e($memberName($t['to'])); ?></span>
                         </div>
                         <div class="d-flex align-items-center gap-2">
                             <span class="fw-bold text-danger text-nowrap">AED <span class="blur-sensitive"><?php echo number_format($t['amount'], 2); ?></span></span>
                             <?php if (!$read_only && isset($members[$t['from']], $members[$t['to']])): ?>
-                                <button type="button" class="btn btn-sm btn-outline-success rounded-pill"
+                                <button type="button" class="btn btn-sm btn-outline-success rounded-pill" aria-label="<?php echo Html::e('Settle: ' . $memberName($t['from']) . ' to ' . $memberName($t['to'])); ?>"
                                     data-onclick="prefillSettlement"
                                     data-args="<?php echo Html::args($t['from'], $t['to'], number_format($t['amount'], 2, '.', '')); ?>">
                                     Settle
@@ -258,8 +258,8 @@ Layout::sidebar();
                     <thead>
                         <tr class="small text-muted">
                             <th>Member</th>
-                            <th class="text-end" title="Other members' shares of expenses this member paid">Paid for others</th>
-                            <th class="text-end" title="This member's shares of expenses others paid">Share of others'</th>
+                            <th class="text-end d-none d-md-table-cell" title="Other members' shares of expenses this member paid">Paid for others</th>
+                            <th class="text-end d-none d-md-table-cell" title="This member's shares of expenses others paid">Share of others'</th>
                             <th class="text-end">Balance</th>
                         </tr>
                     </thead>
@@ -270,9 +270,12 @@ Layout::sidebar();
                                 continue; // former member with nothing outstanding
                             } ?>
                             <tr>
-                                <td class="fw-semibold"><?php echo Html::e($memberName($uid)); ?></td>
-                                <td class="text-end blur-sensitive"><?php echo number_format($st['paid_for_others'], 2); ?></td>
-                                <td class="text-end blur-sensitive"><?php echo number_format($st['owed_to_others'], 2); ?></td>
+                                <td class="fw-semibold"><?php echo Html::e($memberName($uid)); ?>
+                                    <div class="d-md-none small fw-normal text-muted">Paid for others <span class="blur-sensitive"><?php echo number_format($st['paid_for_others'], 2); ?></span></div>
+                                    <div class="d-md-none small fw-normal text-muted">Share of others' <span class="blur-sensitive"><?php echo number_format($st['owed_to_others'], 2); ?></span></div>
+                                </td>
+                                <td class="text-end blur-sensitive d-none d-md-table-cell"><?php echo number_format($st['paid_for_others'], 2); ?></td>
+                                <td class="text-end blur-sensitive d-none d-md-table-cell"><?php echo number_format($st['owed_to_others'], 2); ?></td>
                                 <td class="text-end">
                                     <?php if ($bal > 0.004): ?>
                                         <span class="badge bg-success-subtle text-success">is owed <span class="blur-sensitive"><?php echo number_format($bal, 2); ?></span></span>
@@ -310,12 +313,12 @@ Layout::sidebar();
             <table class="table table-hover align-middle mb-0">
                 <thead>
                     <tr class="small text-muted">
-                        <th>Date</th>
+                        <th class="d-none d-md-table-cell">Date</th>
                         <th>Description</th>
-                        <th>Paid by</th>
-                        <th>Shares</th>
-                        <th class="text-end">Amount</th>
-                        <th></th>
+                        <th class="d-none d-md-table-cell">Paid by</th>
+                        <th class="d-none d-md-table-cell">Shares</th>
+                        <th class="text-end d-none d-md-table-cell">Amount</th>
+                        <th><span class="visually-hidden">Actions</span></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -323,23 +326,28 @@ Layout::sidebar();
                         $eid = (int) $e['id'];
                         $payer = (int) $e['payer_id']; ?>
                         <tr>
-                            <td class="text-nowrap"><?php echo Html::e(date('d M', strtotime($e['expense_date']))); ?></td>
+                            <td class="text-nowrap d-none d-md-table-cell"><?php echo Html::e(date('d M Y', strtotime($e['expense_date']))); ?></td>
                             <td>
                                 <div class="fw-semibold"><?php echo Html::e($e['description']); ?></div>
                                 <div class="x-small text-muted"><?php echo Html::e($e['category']); ?></div>
+                                <div class="d-md-none small text-muted"><?php echo Html::e(date('d M Y', strtotime($e['expense_date'])) . ' · Paid by ' . $memberName($payer)); ?></div>
+                                <?php foreach ($shares_by_expense[$eid] ?? [] as $uid => $share): ?>
+                                    <div class="d-md-none small text-muted"><?php echo Html::e($memberName($uid)); ?>: <span class="blur-sensitive"><?php echo number_format($share, 2); ?></span></div>
+                                <?php endforeach; ?>
+                                <div class="d-md-none fw-bold">AED <span class="blur-sensitive"><?php echo number_format((float) $e['amount'], 2); ?></span></div>
                             </td>
-                            <td class="small"><?php echo Html::e($memberName($payer)); ?></td>
-                            <td class="small">
+                            <td class="small d-none d-md-table-cell"><?php echo Html::e($memberName($payer)); ?></td>
+                            <td class="small d-none d-md-table-cell">
                                 <?php foreach ($shares_by_expense[$eid] ?? [] as $uid => $share): ?>
                                     <span class="badge <?php echo $uid === $payer ? 'bg-success-subtle text-success' : 'bg-light text-secondary border'; ?> me-1 mb-1">
                                         <?php echo Html::e($memberName($uid)); ?>: <span class="blur-sensitive"><?php echo number_format($share, 2); ?></span>
                                     </span>
                                 <?php endforeach; ?>
                             </td>
-                            <td class="text-end fw-bold text-nowrap">AED <span class="blur-sensitive"><?php echo number_format((float) $e['amount'], 2); ?></span></td>
+                            <td class="text-end fw-bold text-nowrap d-none d-md-table-cell">AED <span class="blur-sensitive"><?php echo number_format((float) $e['amount'], 2); ?></span></td>
                             <td class="text-end">
                                 <?php if (!$read_only): ?>
-                                    <a href="edit_expense.php?id=<?php echo $eid; ?>" class="btn btn-sm btn-link text-muted" title="Edit split"><i class="fa-solid fa-pen"></i></a>
+                                    <a href="edit_expense.php?id=<?php echo $eid; ?>" class="btn btn-icon btn-link text-muted" title="Edit split" aria-label="<?php echo Html::e('Edit split: ' . $e['description']); ?>"><i class="fa-solid fa-pen"></i></a>
                                 <?php endif; ?>
                             </td>
                         </tr>
@@ -347,9 +355,10 @@ Layout::sidebar();
                 </tbody>
                 <tfoot>
                     <tr>
-                        <td colspan="4" class="text-end small text-muted">Total split this month</td>
-                        <td class="text-end fw-bold text-nowrap">AED <span class="blur-sensitive"><?php echo number_format($month_split_total, 2); ?></span></td>
-                        <td></td>
+                        <td colspan="4" class="text-end small text-muted d-none d-md-table-cell">Total split this month</td>
+                        <td class="text-end fw-bold text-nowrap d-none d-md-table-cell">AED <span class="blur-sensitive"><?php echo number_format($month_split_total, 2); ?></span></td>
+                        <td class="d-none d-md-table-cell"></td>
+                        <td colspan="2" class="d-md-none"><span class="small text-muted">Total split this month:</span> <strong>AED <span class="blur-sensitive"><?php echo number_format($month_split_total, 2); ?></span></strong></td>
                     </tr>
                 </tfoot>
             </table>
@@ -424,22 +433,24 @@ Layout::sidebar();
                     <table class="table table-sm align-middle mb-0">
                         <thead>
                             <tr class="small text-muted">
-                                <th>Date</th>
+                                <th class="d-none d-md-table-cell">Date</th>
                                 <th>From</th>
-                                <th>To</th>
+                                <th class="d-none d-md-table-cell">To</th>
                                 <th class="text-end">Amount</th>
-                                <th>Note</th>
-                                <th></th>
+                                <th class="d-none d-md-table-cell">Note</th>
+                                <th><span class="visually-hidden">Actions</span></th>
                             </tr>
                         </thead>
                         <tbody>
                             <?php foreach ($settlements as $s): ?>
                                 <tr>
-                                    <td class="text-nowrap small"><?php echo Html::e(date('d M Y', strtotime($s['settled_on']))); ?></td>
-                                    <td class="small fw-semibold"><?php echo Html::e($memberName((int) $s['from_user_id'])); ?></td>
-                                    <td class="small fw-semibold"><?php echo Html::e($memberName((int) $s['to_user_id'])); ?></td>
+                                    <td class="text-nowrap small d-none d-md-table-cell"><?php echo Html::e(date('d M Y', strtotime($s['settled_on']))); ?></td>
+                                    <td class="small fw-semibold"><?php echo Html::e($memberName((int) $s['from_user_id'])); ?><span class="d-md-none"> to <?php echo Html::e($memberName((int) $s['to_user_id'])); ?></span>
+                                        <div class="d-md-none fw-normal text-muted text-break"><?php echo Html::e(date('d M Y', strtotime($s['settled_on'])) . (($s['note'] ?? '') !== '' ? ' · ' . $s['note'] : '')); ?></div>
+                                    </td>
+                                    <td class="small fw-semibold d-none d-md-table-cell"><?php echo Html::e($memberName((int) $s['to_user_id'])); ?></td>
                                     <td class="text-end text-nowrap"><?php echo Html::e($s['currency'] ?: 'AED'); ?> <span class="blur-sensitive"><?php echo number_format((float) $s['amount'], 2); ?></span></td>
-                                    <td class="small text-muted"><?php echo Html::e($s['note'] ?? ''); ?></td>
+                                    <td class="small text-muted d-none d-md-table-cell"><?php echo Html::e($s['note'] ?? ''); ?></td>
                                     <td class="text-end">
                                         <?php if (!$read_only): ?>
                                             <form method="POST" action="family_split.php" class="d-inline"
@@ -449,7 +460,7 @@ Layout::sidebar();
                                                 <input type="hidden" name="id" value="<?php echo (int) $s['id']; ?>">
                                                 <input type="hidden" name="month" value="<?php echo $month; ?>">
                                                 <input type="hidden" name="year" value="<?php echo $year; ?>">
-                                                <button type="submit" class="btn btn-sm btn-link text-danger p-0" title="Delete settlement">
+                                                <button type="submit" class="btn btn-icon btn-outline-danger border-0" title="Delete settlement" aria-label="<?php echo Html::e('Delete settlement from ' . $memberName((int) $s['from_user_id']) . ' to ' . $memberName((int) $s['to_user_id']) . ', ' . date('d M Y', strtotime($s['settled_on']))); ?>">
                                                     <i class="fa-solid fa-trash"></i>
                                                 </button>
                                             </form>

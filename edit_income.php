@@ -10,6 +10,10 @@ use App\Helpers\Categories;
 
 Bootstrap::init();
 
+if (($_SESSION['permission'] ?? 'edit') === 'read_only') {
+    Flash::redirect('income.php', 'error', 'You have read-only access, so you cannot edit income.');
+}
+
 $income_id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
 
 if (!$income_id) {
@@ -36,6 +40,7 @@ $income_ts = strtotime($income['income_date']);
 Layout::header();
 Layout::sidebar();
 ?>
+<link rel="stylesheet" href="assets/css/income.css?v=<?php echo (int) @filemtime(__DIR__ . '/assets/css/income.css'); ?>">
 
 <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
@@ -64,8 +69,8 @@ Layout::sidebar();
                                 <option value="<?php echo Html::e($cur); ?>" <?php echo $currency === $cur ? 'selected' : ''; ?>><?php echo Html::e($cur); ?></option>
                             <?php endforeach; ?>
                         </select>
-                        <input type="number" name="amount" id="amount" class="form-control form-control-lg" step="0.01" min="0.01"
-                            value="<?php echo Html::e($income['amount']); ?>" required autofocus>
+                        <input type="number" name="amount" id="amount" class="form-control form-control-lg blur-sensitive" step="0.01" min="0.01" inputmode="decimal"
+                            value="<?php echo Html::e($income['amount']); ?>" required>
                     </div>
                 </div>
 
@@ -90,7 +95,7 @@ Layout::sidebar();
                     </select>
                 </div>
 
-                <div class="row align-items-center mb-3 p-3 bg-light rounded mx-1">
+                <div class="row align-items-center mb-3 p-3 bg-body-tertiary rounded mx-1">
                     <div class="col-8">
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" name="is_recurring" id="isRecurring"
@@ -106,7 +111,7 @@ Layout::sidebar();
                         style="<?php echo $income['is_recurring'] ? '' : 'display:none;'; ?>">
                         <label class="small text-muted" for="recurrence_day">Pay Day</label>
                         <input type="number" name="recurrence_day" id="recurrence_day"
-                            class="form-control form-control-sm" min="1" max="31"
+                            class="form-control form-control-sm" min="1" max="31" inputmode="numeric"
                             value="<?php echo Html::e($income['recurrence_day'] ?? ''); ?>" placeholder="e.g. 28">
                     </div>
                 </div>
@@ -118,7 +123,7 @@ Layout::sidebar();
                 </div>
             </form>
             <form action="income_actions.php" method="POST" class="d-grid"
-                data-confirm="<?php echo Html::e('Delete ' . $income['description'] . ' - ' . $currency . ' ' . number_format((float) $income['amount'], 2) . ' - on ' . date('d M Y', $income_ts) . ' permanently?'); ?>">
+                data-confirm="<?php echo Html::e('Delete ' . $income['description'] . ' received on ' . date('d M Y', $income_ts) . ' permanently?'); ?>">
                 <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
                 <input type="hidden" name="action" value="delete_income">
                 <input type="hidden" name="id" value="<?php echo (int) $income['id']; ?>">

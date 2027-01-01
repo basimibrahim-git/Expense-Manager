@@ -10,6 +10,7 @@ Bootstrap::init();
 
 Layout::header();
 Layout::sidebar();
+echo '<link rel="stylesheet" href="' . BASE_URL . 'assets/css/expenses.css?v=' . (int) @filemtime(__DIR__ . '/assets/css/expenses.css') . '">';
 
 // Params: raw values go to prepared statements; they are escaped on output
 $keyword = trim((string) filter_input(INPUT_GET, 'q'));
@@ -46,10 +47,14 @@ if ($max_amount !== false && $max_amount !== null) {
     $params['max'] = $max_amount;
 }
 
-$query .= " ORDER BY expense_date DESC LIMIT 50";
+// One row more than is shown, to know whether the list was cut off
+$max_results = 50;
+$query .= " ORDER BY expense_date DESC LIMIT " . ($max_results + 1);
 $stmt = $pdo->prepare($query);
 $stmt->execute($params);
 $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
+$has_more = count($results) > $max_results;
+$results = array_slice($results, 0, $max_results);
 
 // Get counts for filters
 $stmt_cats = $pdo->prepare("SELECT DISTINCT category FROM expenses WHERE tenant_id = ?");
@@ -114,9 +119,9 @@ $all_methods = $stmt_methods->fetchAll(PDO::FETCH_COLUMN);
                 <div class="mb-4">
                     <label for="minAmount" class="form-label small fw-bold">Amount Range</label>
                     <div class="d-flex gap-2">
-                        <input type="number" name="min" id="minAmount" class="form-control form-control-sm"
+                        <input type="number" step="0.01" name="min" id="minAmount" class="form-control form-control-sm"
                             placeholder="Min" value="<?php echo Html::e($min_amount === false ? '' : $min_amount); ?>">
-                        <input type="number" name="max" id="maxAmount" class="form-control form-control-sm"
+                        <input type="number" step="0.01" name="max" id="maxAmount" class="form-control form-control-sm"
                             placeholder="Max" value="<?php echo Html::e($max_amount === false ? '' : $max_amount); ?>">
                     </div>
                 </div>
@@ -133,13 +138,16 @@ $all_methods = $stmt_methods->fetchAll(PDO::FETCH_COLUMN);
     <div class="col-lg-9">
         <div class="glass-panel p-0 overflow-hidden">
             <div class="p-3 border-bottom d-flex justify-content-between align-items-center bg-light">
-                <span class="small fw-bold text-muted">Showing
-                    <?php echo count($results); ?> results
+                <span class="small fw-bold text-muted">
+                    <?php if ($has_more): ?>
+                        Showing the latest <?php echo count($results); ?> results. There are more: narrow the filters to see them.
+                    <?php else: ?>
+                        Showing <?php echo count($results); ?> results
+                    <?php endif; ?>
                 </span>
                 <div class="btn-group btn-group-sm">
-                    <button type="button" class="btn btn-outline-secondary" data-print><i
+                    <button type="button" class="btn btn-outline-secondary" data-print aria-label="Print"><i
                             class="fa-solid fa-print"></i></button>
-                    <button class="btn btn-outline-secondary"><i class="fa-solid fa-file-export"></i></button>
                 </div>
             </div>
 
@@ -176,6 +184,9 @@ $all_methods = $stmt_methods->fetchAll(PDO::FETCH_COLUMN);
                                     <td>
                                         <div class="fw-bold">
                                             <?php echo htmlspecialchars($res['description']); ?>
+                                            <?php if ((float) $res['amount'] < 0): ?>
+                                                <span class="badge rounded-pill bg-success-subtle text-success ms-1">Refund</span>
+                                            <?php endif; ?>
                                         </div>
                                         <div class="smaller text-muted">via
                                             <?php echo Html::e($res['payment_method']); ?>
@@ -187,13 +198,17 @@ $all_methods = $stmt_methods->fetchAll(PDO::FETCH_COLUMN);
                                         </span>
                                     </td>
                                     <td>
-                                        <span class="fw-bold text-danger">AED
-                                            <?php echo number_format($res['amount'], 2); ?>
+                                        <span class="fw-bold <?php echo (float) $res['amount'] < 0 ? 'text-success' : 'text-danger'; ?>">AED
+                                            <span class="blur-sensitive"><?php echo number_format($res['amount'], 2); ?></span>
                                         </span>
                                     </td>
                                     <td class="text-end pe-4">
-                                        <a href="edit_expense.php?id=<?php echo (int) $res['id']; ?>"
-                                            class="btn btn-sm btn-outline-primary border-0"><i class="fa-solid fa-pen"></i></a>
+                                        <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
+                                            <a href="edit_expense.php?id=<?php echo (int) $res['id']; ?>" aria-label="<?php echo Html::e('Open ' . $res['description']); ?>"
+                                                class="btn btn-sm btn-outline-primary border-0 btn-icon"><i class="fa-solid fa-pen"></i></a>
+                                        <?php else: ?>
+                                            <i class="fa-solid fa-lock text-muted small" title="Read Only"></i>
+                                        <?php endif; ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>

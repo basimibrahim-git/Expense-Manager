@@ -1,37 +1,43 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
-We actively monitor and provide security updates for the following versions of **Expense Manager**. If you are using an unsupported version, please upgrade to ensure your data remains protected.
+Only the latest release receives security fixes.
 
-| Version | Supported          |
-| ------- | ------------------ |
-<<<<<<< HEAD
-| 3.1.x   | :white_check_mark: |
-=======
-| 3.0.x   | :white_check_mark: |
->>>>>>> 6be4e7069e3e3f9313aceb7dd9058fa47675e294
-| 2.0.x   | :x:                |
-| < 1.0   | :x:                |
+| Version | Supported |
+| ------- | --------- |
+| 5.0.x   | Yes       |
+| < 5.0   | No        |
 
-> **Note:** As this is an active project, we generally only support the latest major release.
+## Reporting a vulnerability
 
-## Reporting a Vulnerability
+**Do not describe the vulnerability in a public issue, pull request or discussion.**
 
-We take the security of your financial data seriously. If you discover a security vulnerability within this project, please follow these steps:
+1. Open the **Security** tab of this repository and choose **Report a vulnerability**. Only the maintainer can see the report.
+2. If that button is not available, open a public issue that says only that you have a security report and need a private contact. Do not include any details.
 
-### How to report
-1.  **Do not open a public GitHub issue.** This helps prevent the exploit from being used before a fix is ready.
-2.  create a issue ticket in Github with subject `SECURITY VULNERABILITY - Expense Manager`.
-3.  Include a detailed description of the vulnerability, steps to reproduce it, and any potential impact.
+Please include:
 
-### What to expect
-* **Response:** You will receive an acknowledgment of your report within **48 hours**.
-* **Updates:** We will provide status updates at least once every **3 days** while we investigate and work on a fix.
-* **Disclosure:** Once a fix is deployed, we will coordinate a public disclosure and credit you for the discovery (if you wish to be named).
+- the version or commit,
+- the steps to reproduce the problem,
+- what an attacker could do with it.
 
-## Security Best Practices
-As an **Expense Manager** user/developer, we recommend:
-* Never hardcoding API keys in the source code.
-* Using environment variables (`.env`) for sensitive configurations.
-* Regularly updating dependencies via `npm update` or `pip install --upgrade`.
+Use made-up data. Never send real financial data, passwords, `.env` files or logs.
+
+## What to expect
+
+- An acknowledgement within 48 hours.
+- Regular updates while the problem is investigated and fixed.
+- A public note once the fix is available, with credit to you if you want it.
+
+## Running the app safely
+
+- Serve the app over HTTPS only, and keep PHP and MariaDB up to date.
+- Delete the `install/` folder after setup.
+- Keep `.env` out of version control and out of reach of the web. The bundled `.htaccess` blocks it on Apache and LiteSpeed. Other web servers need their own rules.
+- Use a database user that has rights on this database only.
+- Block `signup.php` if nobody else should create a family on your server.
+- Treat database dumps and the ZIP files from the Backup page as private. They are not encrypted.
+- If a secret may have leaked, replace it: `DB_PASS`, `CRON_SECRET`, `LEAN_CLIENT_SECRET`, `LEAN_WEBHOOK_SECRET`, `VAPID_PRIVATE_KEY` and the other API keys.
+
+The security features of the app are described in the [README](README.md#security).

@@ -221,7 +221,7 @@ Layout::sidebar();
                     <input type="hidden" name="action" value="delete_card">
                     <input type="hidden" name="id" value="<?php echo (int) $card['id']; ?>">
                     <button type="submit" class="btn btn-outline-danger btn-sm rounded-pill py-2"
-                        data-confirm="<?php echo Html::e('Delete ' . $card['bank_name'] . ' ' . $card['card_name'] . '? This action is permanent.'); ?>">
+                        data-confirm="<?php echo Html::e('Delete ' . $card['bank_name'] . ' ' . $card['card_name'] . '? Its recorded payments will be permanently deleted, its expenses are kept as Cash, and the reconciliation of past months can change.'); ?>">
                         <i class="fa-solid fa-trash me-1"></i> Delete Card Account
                     </button>
                 </form>
@@ -271,8 +271,8 @@ Layout::sidebar();
 
         if (!rawUrl) { alert("Please enter a URL first."); return; }
         
-        let url = rawUrl.toLowerCase();
-        if (!url.startsWith('http')) { url = 'https://' + url; }
+        let url = rawUrl; // keep the case: paths can be case-sensitive
+        if (!url.toLowerCase().startsWith('http')) { url = 'https://' + url; }
 
         const originalBtnText = btn.innerHTML;
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
@@ -306,7 +306,7 @@ Layout::sidebar();
                 alert("Offers and features updated from live URL." + (found ? " Cashback rates found for " + found + " categories." : " No cashback rates found on the page; rates unchanged."));
                 updatePreview();
             } else {
-                alert("Failed to synchronize features.");
+                alert("Failed to synchronize features. " + (data.error || ""));
             }
         } catch (e) {
             console.error(e);

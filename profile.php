@@ -110,7 +110,7 @@ Layout::sidebar();
 
 <div class="row mb-4">
     <div class="col">
-        <h2 class="fw-bold mb-0"><i class="fa-solid fa-user-gear text-primary me-2"></i>My Profile</h2>
+        <h1 class="h3 fw-bold mb-1">My Profile</h1>
         <p class="text-muted">Your account details and password</p>
     </div>
 </div>
@@ -122,7 +122,7 @@ Layout::sidebar();
             <h5 class="fw-bold mb-3">Account</h5>
             <dl class="row small mb-4">
                 <dt class="col-5 text-muted">Email</dt>
-                <dd class="col-7"><?php echo Html::e($me['email']); ?></dd>
+                <dd class="col-7 text-break"><?php echo Html::e($me['email']); ?></dd>
                 <dt class="col-5 text-muted">Family</dt>
                 <dd class="col-7"><?php echo Html::e($me['family_name'] ?? '—'); ?></dd>
                 <dt class="col-5 text-muted">Role</dt>

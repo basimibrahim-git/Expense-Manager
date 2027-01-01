@@ -104,20 +104,20 @@ $can_edit = ($_SESSION['permission'] ?? 'edit') !== 'read_only';
     <!-- Header row with Filter -->
     <div class="row align-items-center mb-4 g-3">
         <div class="col-md-6">
-            <h1 class="h3 fw-bold mb-1 text-dark">Sadaqa Logs</h1>
+            <h1 class="h3 fw-bold mb-1">Sadaqa Logs</h1>
             <p class="text-muted mb-0">Donations for <strong><?php echo date('F Y', mktime(0, 0, 0, $month, 1, $year)); ?></strong></p>
         </div>
         <div class="col-md-6">
             <div class="d-flex gap-2 justify-content-md-end flex-wrap">
                 <form class="d-flex gap-2" method="GET">
-                    <select name="month" class="form-select rounded-pill px-3" style="max-width: 130px; border: 1px solid rgba(0,0,0,0.1);">
+                    <select name="month" aria-label="Month" class="form-select rounded-pill px-3" style="max-width: 130px;">
                         <?php for ($m = 1; $m <= 12; $m++): ?>
                             <option value="<?php echo $m; ?>" <?php echo $month == $m ? 'selected' : ''; ?>>
                                 <?php echo date('F', mktime(0, 0, 0, $m, 1)); ?>
                             </option>
                         <?php endfor; ?>
                     </select>
-                    <select name="year" class="form-select rounded-pill px-3" style="max-width: 110px; border: 1px solid rgba(0,0,0,0.1);">
+                    <select name="year" aria-label="Year" class="form-select rounded-pill px-3" style="max-width: 110px;">
                         <?php for ($y = min($year, (int) date('Y') - 1); $y <= max($year, (int) date('Y') + 1); $y++): ?>
                             <option value="<?php echo $y; ?>" <?php echo $year == $y ? 'selected' : ''; ?>>
                                 <?php echo $y; ?>
@@ -156,18 +156,18 @@ $can_edit = ($_SESSION['permission'] ?? 'edit') !== 'read_only';
 
     <!-- Table Logs Container -->
     <div class="glass-panel-premium p-0 overflow-hidden shadow-sm">
-        <div class="p-4 border-bottom border-light d-flex justify-content-between align-items-center">
-            <h5 class="fw-bold mb-0 text-dark">Donation Transactions</h5>
-            <span class="badge rounded-pill bg-light text-dark px-3 py-1 border"><?php echo count($records); ?> entries</span>
+        <div class="p-4 border-bottom d-flex justify-content-between align-items-center">
+            <h5 class="fw-bold mb-0 text-body">Donation Transactions</h5>
+            <span class="badge rounded-pill bg-light text-body px-3 py-1 border"><?php echo count($records); ?> entries</span>
         </div>
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
                 <thead class="bg-light">
-                    <tr class="text-uppercase text-muted small" style="border-bottom: 1px solid rgba(0,0,0,0.05);">
-                        <th class="ps-4 py-3">Description</th>
-                        <th class="py-3">Category</th>
-                        <th class="py-3">Amount</th>
-                        <th class="text-end pe-4 py-3">Actions</th>
+                    <tr class="text-uppercase text-muted small">
+                        <th class="ps-3 ps-md-4 py-3">Description</th>
+                        <th class="py-3 d-none d-md-table-cell">Category</th>
+                        <th class="py-3 d-none d-md-table-cell">Amount</th>
+                        <th class="text-end pe-3 pe-md-4 py-3"><span class="visually-hidden">Actions</span><span class="d-none d-md-inline" aria-hidden="true">Actions</span></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -175,40 +175,41 @@ $can_edit = ($_SESSION['permission'] ?? 'edit') !== 'read_only';
                         <tr>
                             <td colspan="4" class="text-center py-5 text-muted">
                                 <i class="fa-solid fa-heart fa-3x mb-3 d-block opacity-20"></i>
-                                <span>No Sadaqa recorded for this period. Click "Add Entry" to begin tracking.</span>
+                                <span>No Sadaqa recorded for this period.<?php echo $can_edit ? ' Click "Add Entry" to begin tracking.' : ''; ?></span>
                             </td>
                         </tr>
                     <?php else: ?>
                         <?php foreach ($records as $r): ?>
-                            <tr style="border-bottom: 1px solid rgba(0,0,0,0.03);">
-                                <td class="ps-4 py-3">
+                            <tr>
+                                <td class="ps-3 ps-md-4 py-3">
                                     <div class="d-flex align-items-center">
-                                        <div class="rounded-circle p-2 bg-success bg-opacity-10 text-success d-flex align-items-center justify-content-center me-3" style="width: 38px; height: 38px;">
+                                        <div class="rounded-circle p-2 bg-success bg-opacity-10 text-success d-none d-md-flex align-items-center justify-content-center me-3 flex-shrink-0" style="width: 38px; height: 38px;">
                                             <i class="fa-solid fa-heart-pulse"></i>
                                         </div>
                                         <div>
-                                            <div class="fw-bold text-dark"><?php echo Html::e($r['title']); ?></div>
-                                            <small class="text-muted"><?php echo date('d M Y', strtotime($r['sadaqa_date'])); ?></small>
+                                            <div class="fw-bold text-body text-break"><?php echo Html::e($r['title']); ?></div>
+                                            <small class="text-muted"><?php echo date('d M Y', strtotime($r['sadaqa_date'])); ?><span class="d-md-none"> &middot; <?php echo Html::e($r['category'] ?? 'General'); ?></span></small>
+                                            <div class="d-md-none fw-bold text-success blur-sensitive">AED <?php echo number_format($r['amount'], 2); ?></div>
                                         </div>
                                     </div>
                                 </td>
-                                <td>
-                                    <span class="badge rounded-pill bg-light text-dark px-3 py-1 border">
+                                <td class="d-none d-md-table-cell">
+                                    <span class="badge rounded-pill bg-light text-body px-3 py-1 border">
                                         <?php echo Html::e($r['category'] ?? 'General'); ?>
                                     </span>
                                 </td>
-                                <td>
-                                    <span class="fw-bold text-success">
+                                <td class="d-none d-md-table-cell">
+                                    <span class="fw-bold text-success text-nowrap blur-sensitive">
                                         AED <?php echo number_format($r['amount'], 2); ?>
                                     </span>
                                 </td>
-                                <td class="text-end pe-4">
+                                <td class="text-end pe-3 pe-md-4">
                                     <?php if ($can_edit): ?>
                                         <div class="d-inline-flex gap-1">
-                                            <button type="button" class="btn btn-sm btn-outline-primary border-0 rounded-circle p-2 hover-lift"
+                                            <button type="button" class="btn btn-icon btn-outline-primary border-0 rounded-circle"
                                                     data-onclick="openEditSadaqa"
                                                     data-args="<?php echo Html::args((int) $r['id'], $r['title'], $r['amount'], $r['category'] ?? 'General', $r['sadaqa_date']); ?>"
-                                                    style="width: 36px; height: 36px;" title="Edit">
+                                                    title="Edit" aria-label="<?php echo Html::e('Edit ' . $r['title']); ?>">
                                                 <i class="fa-solid fa-pen"></i>
                                             </button>
                                             <form method="POST" class="d-inline"
@@ -218,14 +219,14 @@ $can_edit = ($_SESSION['permission'] ?? 'edit') !== 'read_only';
                                                 <input type="hidden" name="month" value="<?php echo (int) $month; ?>">
                                                 <input type="hidden" name="year" value="<?php echo (int) $year; ?>">
                                                 <input type="hidden" name="id" value="<?php echo (int) $r['id']; ?>">
-                                                <button type="submit" class="btn btn-sm btn-outline-danger border-0 rounded-circle p-2 hover-lift"
-                                                        style="width: 36px; height: 36px;" title="Delete">
+                                                <button type="submit" class="btn btn-icon btn-outline-danger border-0 rounded-circle"
+                                                        title="Delete" aria-label="<?php echo Html::e('Delete ' . $r['title']); ?>">
                                                     <i class="fa-solid fa-trash"></i>
                                                 </button>
                                             </form>
                                         </div>
                                     <?php else: ?>
-                                        <span class="badge bg-light text-muted"><i class="fa-solid fa-lock me-1"></i> Read Only</span>
+                                        <span class="badge bg-light text-muted" title="Read only"><i class="fa-solid fa-lock" aria-hidden="true"></i><span class="visually-hidden">Read only</span><span class="d-none d-md-inline ms-1" aria-hidden="true">Read Only</span></span>
                                     <?php endif; ?>
                                 </td>
                             </tr>
@@ -239,12 +240,12 @@ $can_edit = ($_SESSION['permission'] ?? 'edit') !== 'read_only';
 
 <?php if ($can_edit): ?>
 <!-- Add / Edit Sadaqa Modal -->
-<div class="modal fade" id="addSadaqaModal" tabindex="-1">
+<div class="modal fade" id="addSadaqaModal" tabindex="-1" aria-labelledby="sadaqaModalTitle">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content glass-panel-premium border-0 shadow-lg p-0">
-            <div class="modal-header border-bottom border-light p-4">
-                <h5 class="modal-title fw-bold text-dark" id="sadaqaModalTitle">Add Voluntary Sadaqa</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            <div class="modal-header border-bottom p-4">
+                <h5 class="modal-title fw-bold text-body" id="sadaqaModalTitle">Add Voluntary Sadaqa</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4">
                 <form method="POST" id="sadaqaForm">

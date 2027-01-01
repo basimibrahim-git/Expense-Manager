@@ -11,6 +11,7 @@ use App\Helpers\SecurityHelper;
 use App\Helpers\Layout;
 use App\Helpers\Html;
 use App\Helpers\Categories;
+use App\Helpers\CategorySuggester;
 use App\Helpers\LeanClient;
 use App\Helpers\LeanSync;
 
@@ -82,6 +83,8 @@ if ($tables) {
 }
 $more = count($rows) > LEAN_TX_LIMIT;
 $rows = array_slice($rows, 0, LEAN_TX_LIMIT);
+// Category suggestions: what this family used before for the same merchant comes first
+$category_history = $rows ? CategorySuggester::forTenant($pdo, $tenant_id) : ['descriptions' => [], 'words' => []];
 $filter_qs = function (string $status) use ($f_account, $f_from, $f_to): string {
     return http_build_query(array_filter(['status' => $status, 'account' => $f_account, 'from' => $f_from, 'to' => $f_to]));
 };
@@ -203,7 +206,8 @@ Layout::sidebar();
                                 $is_debit = (float) $t['amount'] < 0;
                                 $acc = $accounts[$t['account_id']] ?? null;
                                 $text = trim(($t['merchant'] ?? '') . ' ' . $t['description']);
-                                $suggested = LeanSync::suggestCategory($text, $is_debit ? 'expense' : 'income');
+                                $suggested = ($is_debit ? CategorySuggester::fromHistory($category_history, (string) ($t['merchant'] ?? ''), (string) $t['description']) : null)
+                                    ?? LeanSync::suggestCategory($text, $is_debit ? 'expense' : 'income');
                                 ?>
                                 <tr>
                                     <?php if ($can_edit && $f_status !== 'imported'): ?>

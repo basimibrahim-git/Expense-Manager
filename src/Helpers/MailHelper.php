@@ -16,6 +16,8 @@ class MailHelper
      * @param string[] $to      Recipient addresses
      * @param string   $subject Email subject
      * @param string   $html    HTML body
+     * @return bool True when at least one address was accepted (each failure is logged), so callers
+     *              never re-send to everybody because of one bad address. False for an empty list.
      */
     public static function send(array $to, string $subject, string $html): bool
     {
@@ -38,16 +40,17 @@ class MailHelper
         $headers .= "Reply-To: {$from_address}\r\n";
         $headers .= "X-Mailer: PHP/" . PHP_VERSION . "\r\n";
 
-        $all_ok = true;
-        foreach ($to as $address) {
+        $any_ok = false;
+        foreach ($to as $i => $address) {
             $address = trim($address);
             if ($address === '') continue;
-            $ok = mail($address, $subject, $html, $headers);
-            if (!$ok) {
-                error_log("[MailHelper] mail() failed for: {$address}");
-                $all_ok = false;
+            if (mail($address, $subject, $html, $headers)) {
+                $any_ok = true;
+            } else {
+                $domain = substr((string) strrchr($address, '@'), 1);
+                error_log("[MailHelper] mail() failed for recipient #{$i} (***@{$domain})");
             }
         }
-        return $all_ok;
+        return $any_ok;
     }
 }

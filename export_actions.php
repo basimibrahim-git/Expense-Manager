@@ -2,6 +2,7 @@
 require_once __DIR__ . '/autoload.php';
 use App\Core\Bootstrap;
 use App\Helpers\Flash;
+use App\Helpers\LendingHelper;
 use App\Helpers\SecurityHelper;
 
 Bootstrap::init();
@@ -383,7 +384,7 @@ AND YEAR(e.expense_date) = :year";
     try {
         $stmt = $pdo->prepare($query);
         $stmt->execute($params);
-        $records = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $records = LendingHelper::attach($pdo, (int) $_SESSION['tenant_id'], $stmt->fetchAll(PDO::FETCH_ASSOC));
         if (count($records) > 10000) {
             error_log("[Export] Large export: " . count($records) . " rows for tenant " . $_SESSION['tenant_id']);
         }
@@ -392,7 +393,7 @@ AND YEAR(e.expense_date) = :year";
         header('Content-Disposition: attachment; filename="lending_records' . CSV_EXTENSION . '"');
 
         $output = fopen(PHP_OUTPUT, 'w');
-        csv_row($output, ['Lent Date', 'Due Date', 'Borrower', 'Amount', 'Currency', 'Status', 'Notes']);
+        csv_row($output, ['Lent Date', 'Due Date', 'Borrower', 'Amount', 'Currency', 'Status', 'Notes', 'Repaid', 'Remaining']);
 
         foreach ($records as $r) {
             csv_row($output, [
@@ -402,7 +403,9 @@ AND YEAR(e.expense_date) = :year";
                 $r['amount'],
                 $r['currency'],
                 $r['status'],
-                $r['notes']
+                $r['notes'],
+                number_format($r['repaid'], 2, '.', ''),
+                number_format($r['remaining'], 2, '.', '')
             ]);
         }
         fclose($output);

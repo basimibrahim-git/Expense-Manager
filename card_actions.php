@@ -234,6 +234,9 @@ if ($action == 'add_card' && $_SERVER['REQUEST_METHOD'] == 'POST') {
     if ($date === null) {
         Flash::redirect($back, 'error', 'Invalid date');
     }
+    if ($date > date('Y-m-d')) {
+        Flash::redirect($back, 'error', 'The payment date cannot be in the future');
+    }
 
     if (!$card_id || $amount <= 0) {
         Flash::redirect($back, 'error', 'Invalid input');
@@ -252,21 +255,42 @@ if ($action == 'add_card' && $_SERVER['REQUEST_METHOD'] == 'POST') {
 
     // The payment is entered in AED; convert to the source account's currency.
     // (Rate lookup may call an external API, so do it before the transaction starts.)
-    $bank_delta = 0.0;
+    $deducted = null; // amount taken from the bank, in the bank's currency
+    $bank_cur = 'AED';
     if ($bank_id !== null) {
         $source = BalanceHelper::bank($pdo, $tenant_id, $bank_id);
         $bank_cur = strtoupper($source['currency'] ?: 'AED');
-        $bank_delta = -round($bank_cur === 'AED' ? $amount : $amount * ExchangeRateHelper::getRate('AED', $bank_cur, $pdo), 2);
+        $rate = $bank_cur === 'AED' ? 1.0 : ExchangeRateHelper::getRate('AED', $bank_cur, $pdo);
+        // getRate() returns 1.0 when it knows no rate for the pair
+        if ($bank_cur !== 'AED' && ($rate <= 0 || $rate === 1.0)) {
+            Flash::redirect($back, 'error', "No exchange rate available for AED to $bank_cur. The payment was not recorded; please try again later.");
+        }
+        $deducted = round($amount * $rate, 2);
     }
 
     try {
         $pdo->beginTransaction();
 
-        $stmt = $pdo->prepare("INSERT INTO card_payments (user_id, tenant_id, card_id, bank_id, amount, payment_date) VALUES (?, ?, ?, ?, ?, ?)");
-        $stmt->execute([$user_id, $tenant_id, $card_id, $bank_id, $amount, $date]);
+        if ($bank_id !== null) {
+            // The amount above was calculated for the currency the bank had before the lock
+            $cur = $pdo->prepare("SELECT currency FROM banks WHERE id = ? AND tenant_id = ? FOR UPDATE");
+            $cur->execute([$bank_id, $tenant_id]);
+            $lockedCur = $cur->fetchColumn();
+            if ($lockedCur === false || strtoupper($lockedCur ?: 'AED') !== $bank_cur) {
+                throw new RuntimeException("Source bank $bank_id was removed or changed currency");
+            }
+        }
+
+        if (BalanceHelper::paymentUndoReady($pdo)) {
+            $stmt = $pdo->prepare("INSERT INTO card_payments (user_id, tenant_id, card_id, bank_id, amount, balance_amount, payment_date) VALUES (?, ?, ?, ?, ?, ?, ?)");
+            $stmt->execute([$user_id, $tenant_id, $card_id, $bank_id, $amount, $deducted, $date]);
+        } else { // migrations/2027_01_02_transfers.sql has not been run yet
+            $stmt = $pdo->prepare("INSERT INTO card_payments (user_id, tenant_id, card_id, bank_id, amount, payment_date) VALUES (?, ?, ?, ?, ?, ?)");
+            $stmt->execute([$user_id, $tenant_id, $card_id, $bank_id, $amount, $date]);
+        }
 
         // Deduct the payment from the source account, as promised on pay_card.php
-        if ($bank_id !== null && !BalanceHelper::adjust($pdo, $tenant_id, (int) $user_id, $bank_id, $bank_delta, $date)) {
+        if ($bank_id !== null && !BalanceHelper::adjust($pdo, $tenant_id, (int) $user_id, $bank_id, -$deducted, $date)) {
             throw new RuntimeException("Source bank $bank_id not owned by tenant $tenant_id");
         }
 
@@ -280,6 +304,35 @@ if ($action == 'add_card' && $_SERVER['REQUEST_METHOD'] == 'POST') {
         }
         error_log("Payment Record Error: " . $e->getMessage());
         Flash::redirect($back, 'error', 'Failed to record payment.');
+    }
+} elseif ($action == 'delete_payment' && $_SERVER['REQUEST_METHOD'] == 'POST') {
+    $payment_id = filter_input(INPUT_POST, 'payment_id', FILTER_VALIDATE_INT);
+    $card_id = filter_input(INPUT_POST, 'card_id', FILTER_VALIDATE_INT);
+    $back = $card_id ? 'view_card.php?id=' . (int) $card_id : 'my_cards.php';
+
+    try {
+        if (!BalanceHelper::paymentUndoReady($pdo)) {
+            Flash::redirect($back, 'error', 'Payments cannot be deleted yet. Run migrations/2027_01_02_transfers.sql in phpMyAdmin first.');
+        }
+        $undone = $payment_id ? BalanceHelper::undoCardPayment($pdo, $tenant_id, (int) $_SESSION['user_id'], $payment_id) : null;
+        if ($undone === null) {
+            Flash::redirect($back, 'error', 'Payment not found. It may already have been deleted.');
+        }
+
+        AuditHelper::log($pdo, 'delete_card_payment', "Deleted Card Payment ID $payment_id: {$undone['amount']} (Card ID: {$undone['card_id']})"
+            . ($undone['returned'] !== null ? ", returned {$undone['currency']} {$undone['returned']} to the bank" . ($undone['estimated'] ? ' (estimated)' : '') : ''));
+        if ($undone['returned'] === null) {
+            Flash::redirect($back, 'success', 'Payment deleted. It was not linked to a bank, so no balance was changed.');
+        }
+        $returned = $undone['currency'] . ' ' . number_format($undone['returned'], 2);
+        Flash::redirect($back, $undone['estimated'] ? 'warning' : 'success', $undone['estimated']
+            ? "Payment deleted. $returned was returned to the bank, calculated from the AED amount" . ($undone['currency'] !== 'AED' ? " at today's rate" : '') . ' because this older payment has no record of the exact deduction. Please check the bank balance.'
+            : "Payment deleted. $returned was returned to the bank.");
+    } catch (DomainException $e) {
+        Flash::redirect($back, 'error', $e->getMessage());
+    } catch (Exception $e) {
+        error_log("Payment Delete Error: " . $e->getMessage());
+        Flash::redirect($back, 'error', 'Failed to delete payment. Nothing was changed.');
     }
 }
 

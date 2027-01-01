@@ -8,6 +8,7 @@ use App\Helpers\Html;
 use App\Helpers\Flash;
 use App\Helpers\Categories;
 use App\Helpers\BudgetAlertHelper;
+use App\Helpers\BudgetHelper;
 
 Bootstrap::init();
 
@@ -26,17 +27,31 @@ $month = filter_input(INPUT_GET, 'month', FILTER_VALIDATE_INT, ['options' => ['m
 $year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options' => ['min_range' => 2000, 'max_range' => 2100]]) ?: (int) date('Y');
 
 // If copying from a previous month, load those values as defaults (but keep current month in the form)
-$copy_month = filter_input(INPUT_GET, 'copy_month', FILTER_VALIDATE_INT);
-$copy_year  = filter_input(INPUT_GET, 'copy_year',  FILTER_VALIDATE_INT);
+$copy_month = filter_input(INPUT_GET, 'copy_month', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 12]]);
+$copy_year  = filter_input(INPUT_GET, 'copy_year',  FILTER_VALIDATE_INT, ['options' => ['min_range' => 1999, 'max_range' => 2100]]);
+
+// The carry-over switch is hidden until the migration that adds budgets.rollover was run
+$can_rollover = BudgetHelper::rolloverAvailable($pdo);
+$budget_columns = 'category, amount, currency' . ($can_rollover ? ', rollover' : '');
 
 $auto_carried = false;
+$unsaved = false; // values shown in the form come from another month and are not saved yet
 
 if ($copy_month && $copy_year) {
-    $stmt = $pdo->prepare("SELECT category, amount, currency FROM budgets WHERE tenant_id = ? AND month = ? AND year = ?");
+    $stmt = $pdo->prepare("SELECT $budget_columns FROM budgets WHERE tenant_id = ? AND month = ? AND year = ?");
     $stmt->execute([$tenant_id, $copy_month, $copy_year]);
     $existing_budgets = $stmt->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+    $unsaved = !empty($existing_budgets);
+
+    // Keep this month's own budgets for categories the other month did not have (all of them when
+    // there is nothing to copy), because saving a blank field removes that budget
+    $stmt->execute([$tenant_id, $month, $year]);
+    $existing_budgets += $stmt->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
+    if (!$unsaved) {
+        Flash::error('No budgets found for ' . date('F Y', mktime(0, 0, 0, $copy_month, 1, $copy_year)) . ', so nothing was pre-filled.');
+    }
 } else {
-    $stmt = $pdo->prepare("SELECT category, amount, currency FROM budgets WHERE tenant_id = ? AND month = ? AND year = ?");
+    $stmt = $pdo->prepare("SELECT $budget_columns FROM budgets WHERE tenant_id = ? AND month = ? AND year = ?");
     $stmt->execute([$tenant_id, $month, $year]);
     $existing_budgets = $stmt->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
 
@@ -44,15 +59,28 @@ if ($copy_month && $copy_year) {
     if (empty($existing_budgets)) {
         $prev_month = $month == 1 ? 12 : $month - 1;
         $prev_year  = $month == 1 ? $year - 1 : $year;
-        $stmt = $pdo->prepare("SELECT category, amount, currency FROM budgets WHERE tenant_id = ? AND month = ? AND year = ?");
+        $stmt = $pdo->prepare("SELECT $budget_columns FROM budgets WHERE tenant_id = ? AND month = ? AND year = ?");
         $stmt->execute([$tenant_id, $prev_month, $prev_year]);
         $carried = $stmt->fetchAll(PDO::FETCH_UNIQUE | PDO::FETCH_ASSOC);
         if (!empty($carried)) {
             $existing_budgets = $carried;
             $auto_carried = true;
+            $unsaved = true;
         }
     }
 }
+
+// Unused amounts coming in from the previous month, per category
+$carried_over = $can_rollover ? BudgetHelper::carriedInto($pdo, (int) $tenant_id, $month, $year) : [];
+// The previous month is still running (or has not started): its unused amount can still change
+$carry_is_final = ($year * 12 + $month) <= ((int) date('Y') * 12 + (int) date('n'));
+
+// Years for the filter: last year to next year, years that have budgets, and the selected year
+$stmt = $pdo->prepare("SELECT DISTINCT year FROM budgets WHERE tenant_id = ?");
+$stmt->execute([$tenant_id]);
+$this_year = (int) date('Y');
+$year_options = array_unique(array_merge([$this_year - 1, $this_year, $this_year + 1, $year], array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN))));
+sort($year_options);
 
 // Budgetable categories = the expense categories
 $categories = Categories::EXPENSE;
@@ -82,11 +110,11 @@ Layout::sidebar();
                     <?php endfor; ?>
                 </select>
                 <select name="year" class="form-select rounded-pill px-3" style="max-width: 120px; border: 1px solid rgba(0,0,0,0.1);">
-                    <?php for ($y = date('Y') - 1; $y <= date('Y') + 1; $y++): ?>
+                    <?php foreach ($year_options as $y): ?>
                         <option value="<?php echo $y; ?>" <?php echo $year == $y ? 'selected' : ''; ?>>
                             <?php echo $y; ?>
                         </option>
-                    <?php endfor; ?>
+                    <?php endforeach; ?>
                 </select>
                 <button type="submit" class="btn btn-primary rounded-pill px-4 shadow-sm">
                     Filter <i class="fa-solid fa-arrow-right ms-1"></i>
@@ -127,6 +155,9 @@ Layout::sidebar();
                                     <tr class="text-muted small text-uppercase" style="border-bottom: 1px solid rgba(0,0,0,0.05);">
                                         <th class="pb-3">Category</th>
                                         <th class="pb-3" style="width: 280px;">Monthly limit</th>
+                                        <?php if ($can_rollover): ?>
+                                            <th class="pb-3">Carry unused amount to next month</th>
+                                        <?php endif; ?>
                                         <th class="pb-3 text-end">Status</th>
                                     </tr>
                                 </thead>
@@ -164,9 +195,27 @@ Layout::sidebar();
                                                            class="form-control bg-white" placeholder="0.00" style="border-top-right-radius: 12px; border-bottom-right-radius: 12px;"
                                                            value="<?php echo Html::e($existing_budgets[$cat]['amount'] ?? ''); ?>">
                                                 </div>
+                                                <?php if (isset($carried_over[$cat])): ?>
+                                                    <div class="form-text">
+                                                        <span class="blur-sensitive">+AED <?php echo number_format($carried_over[$cat], 2); ?></span> carried over<?php echo $carry_is_final ? '' : ' so far'; ?>
+                                                    </div>
+                                                <?php endif; ?>
                                             </td>
+                                            <?php if ($can_rollover): ?>
+                                                <td>
+                                                    <div class="form-check form-switch mb-0">
+                                                        <input class="form-check-input" type="checkbox" role="switch" name="rollover[<?php echo Html::e($cat); ?>]" value="1"
+                                                            aria-label="Carry unused <?php echo Html::e($cat_label); ?> amount to next month"
+                                                            <?php echo !empty($existing_budgets[$cat]['rollover']) ? 'checked' : ''; ?>>
+                                                    </div>
+                                                </td>
+                                            <?php endif; ?>
                                             <td class="text-end">
-                                                <?php if (isset($existing_budgets[$cat])): ?>
+                                                <?php if (isset($existing_budgets[$cat]) && $unsaved): ?>
+                                                    <span class="badge bg-warning-subtle text-warning px-2 py-1 rounded-pill fw-bold">
+                                                        <i class="fa-solid fa-pen me-1"></i> Not saved yet
+                                                    </span>
+                                                <?php elseif (isset($existing_budgets[$cat])): ?>
                                                     <span class="badge bg-success-subtle text-success px-2 py-1 rounded-pill fw-bold">
                                                         <i class="fa-solid fa-check me-1"></i> Active
                                                     </span>
@@ -181,6 +230,13 @@ Layout::sidebar();
                                 </tbody>
                             </table>
                         </div>
+
+                        <?php if ($can_rollover): ?>
+                            <p class="text-muted small mt-3 mb-0">
+                                With the switch on, what is left of a category's budget at the end of <?php echo date('F', mktime(0, 0, 0, $month, 1, $year)); ?> is added to the next month's budget for that category.
+                                Overspending is not carried. The next month needs its own budget for the category, and amounts carry for up to <?php echo BudgetHelper::MAX_MONTHS_BACK; ?> months.
+                            </p>
+                        <?php endif; ?>
 
                         <div class="mt-4 pt-3 border-top d-flex justify-content-between align-items-center">
                             <a href="budget.php" class="btn btn-light rounded-pill px-4 hover-lift">Cancel</a>

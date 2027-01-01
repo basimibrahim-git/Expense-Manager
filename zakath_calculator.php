@@ -7,6 +7,7 @@ use App\Helpers\SecurityHelper;
 use App\Helpers\Layout;
 use App\Helpers\Html;
 use App\Helpers\Flash;
+use App\Helpers\InstallmentHelper;
 use App\Helpers\ZakathHelper;
 
 Bootstrap::init();
@@ -94,7 +95,7 @@ $fields = [
     ],
     'recv' => [
         'name' => 'receivables', 'label' => 'Money Owed to You', 'auto' => $auto['receivables'],
-        'help' => 'Loans you expect to be repaid (Lending Tracker: Pending and Partially Paid).',
+        'help' => 'Loans you expect to be repaid (Lending Tracker: what is still open after repayments).',
     ],
 ];
 
@@ -255,6 +256,13 @@ Layout::sidebar();
                                 Credit card balances, bills and loan instalments due this year. For a mortgage or long-term loan,
                                 add only the next 12 months' instalments — not the whole principal. Card balances aren't pulled automatically.
                             </div>
+                            <?php if (InstallmentHelper::ready($pdo)): ?>
+                                <div class="form-text text-muted">
+                                    <i class="fa-solid fa-lightbulb me-1 text-warning"></i>A loan that runs longer than a year is better added as a plan under
+                                    <a href="installments.php">Instalments &amp; Loans</a>: only its next 12 months are deducted.
+                                    A “Loan” typed in Net Worth is deducted in full, so don't enter the same loan in both places.
+                                </div>
+                            <?php endif; ?>
                         </div>
                     </div>
 

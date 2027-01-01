@@ -7,6 +7,7 @@ use App\Helpers\Html;
 use App\Helpers\ExchangeRateHelper;
 use App\Helpers\Categories;
 use App\Helpers\BudgetAlertHelper;
+use App\Helpers\BudgetHelper;
 
 Bootstrap::init();
 
@@ -50,12 +51,12 @@ foreach ($expenses as $cat => $amount) {
 $total_spent = $total_needs + $total_wants;
 $total_savings = $total_income - $total_spent;
 
-// Avoid division by zero
-$income_base = $total_income > 0 ? $total_income : 1;
+// Without income there is no base for percentages: the cards show "n/a" in neutral colours
+$has_income = $total_income > 0;
 
-$needs_pct = ($total_needs / $income_base) * 100;
-$wants_pct = ($total_wants / $income_base) * 100;
-$savings_pct = ($total_savings / $income_base) * 100;
+$needs_pct = $has_income ? ($total_needs / $total_income) * 100 : 0;
+$wants_pct = $has_income ? ($total_wants / $total_income) * 100 : 0;
+$savings_pct = $has_income ? ($total_savings / $total_income) * 100 : 0;
 
 // Status Logic
 function getStatusColor($pct, $target, $is_savings = false)
@@ -66,9 +67,9 @@ function getStatusColor($pct, $target, $is_savings = false)
     return $pct <= $target ? "success" : "danger";
 }
 
-$needs_color = getStatusColor($needs_pct, 50);
-$wants_color = getStatusColor($wants_pct, 30);
-$savings_color = getStatusColor($savings_pct, 20, true);
+$needs_color = $has_income ? getStatusColor($needs_pct, 50) : 'secondary';
+$wants_color = $has_income ? getStatusColor($wants_pct, 30) : 'secondary';
+$savings_color = $has_income ? getStatusColor($savings_pct, 20, true) : 'secondary';
 
 // Budget alert thresholds (manage_budgets.php#alerts)
 $alert_settings = BudgetAlertHelper::settings($pdo, (int) $_SESSION['tenant_id']);
@@ -156,7 +157,7 @@ function getCircleOffset($pct) {
     <div class="col-md-4">
         <div class="glass-panel-premium p-4 h-100 text-center hover-lift position-relative">
             <div class="d-flex justify-content-between align-items-center mb-3">
-                <span class="badge rounded-pill <?php echo $needs_color === 'success' ? 'bg-success-subtle text-success' : 'bg-danger-subtle text-danger'; ?> px-3 py-1 fw-bold">
+                <span class="badge rounded-pill bg-<?php echo $needs_color; ?>-subtle text-<?php echo $needs_color; ?> px-3 py-1 fw-bold">
                     Target: 50%
                 </span>
                 <div class="p-2 rounded-circle bg-light d-flex align-items-center justify-content-center" style="width: 38px; height: 38px;">
@@ -168,7 +169,7 @@ function getCircleOffset($pct) {
                 <svg width="130" height="130" viewBox="0 0 120 120" style="transform: rotate(-90deg);">
                     <circle cx="60" cy="60" r="50" fill="transparent" stroke="rgba(var(--primary-rgb, 99, 102, 241), 0.08)" stroke-width="8"></circle>
                     <circle cx="60" cy="60" r="50" fill="transparent" 
-                            stroke="<?php echo $needs_color === 'success' ? 'url(#needsGrad)' : 'url(#dangerGrad)'; ?>" 
+                            stroke="<?php echo $needs_color === 'success' ? 'url(#needsGrad)' : ($has_income ? 'url(#dangerGrad)' : 'transparent'); ?>" 
                             stroke-width="8"
                             stroke-dasharray="314.16" 
                             stroke-dashoffset="<?php echo getCircleOffset($needs_pct); ?>" 
@@ -176,7 +177,7 @@ function getCircleOffset($pct) {
                             style="transition: stroke-dashoffset 0.8s ease-in-out;"></circle>
                 </svg>
                 <div class="position-absolute d-flex flex-column align-items-center">
-                    <span class="fs-4 fw-bold text-dark"><?php echo number_format($needs_pct, 1); ?>%</span>
+                    <span class="fs-4 fw-bold text-dark"><?php echo $has_income ? number_format($needs_pct, 1) . '%' : 'n/a'; ?></span>
                     <span class="text-muted small">used</span>
                 </div>
             </div>
@@ -197,7 +198,7 @@ function getCircleOffset($pct) {
     <div class="col-md-4">
         <div class="glass-panel-premium p-4 h-100 text-center hover-lift position-relative">
             <div class="d-flex justify-content-between align-items-center mb-3">
-                <span class="badge rounded-pill <?php echo $wants_color === 'success' ? 'bg-success-subtle text-success' : 'bg-danger-subtle text-danger'; ?> px-3 py-1 fw-bold">
+                <span class="badge rounded-pill bg-<?php echo $wants_color; ?>-subtle text-<?php echo $wants_color; ?> px-3 py-1 fw-bold">
                     Target: 30%
                 </span>
                 <div class="p-2 rounded-circle bg-light d-flex align-items-center justify-content-center" style="width: 38px; height: 38px;">
@@ -209,7 +210,7 @@ function getCircleOffset($pct) {
                 <svg width="130" height="130" viewBox="0 0 120 120" style="transform: rotate(-90deg);">
                     <circle cx="60" cy="60" r="50" fill="transparent" stroke="rgba(var(--primary-rgb, 99, 102, 241), 0.08)" stroke-width="8"></circle>
                     <circle cx="60" cy="60" r="50" fill="transparent" 
-                            stroke="<?php echo $wants_color === 'success' ? 'url(#wantsGrad)' : 'url(#dangerGrad)'; ?>" 
+                            stroke="<?php echo $wants_color === 'success' ? 'url(#wantsGrad)' : ($has_income ? 'url(#dangerGrad)' : 'transparent'); ?>" 
                             stroke-width="8"
                             stroke-dasharray="314.16" 
                             stroke-dashoffset="<?php echo getCircleOffset($wants_pct); ?>" 
@@ -217,7 +218,7 @@ function getCircleOffset($pct) {
                             style="transition: stroke-dashoffset 0.8s ease-in-out;"></circle>
                 </svg>
                 <div class="position-absolute d-flex flex-column align-items-center">
-                    <span class="fs-4 fw-bold text-dark"><?php echo number_format($wants_pct, 1); ?>%</span>
+                    <span class="fs-4 fw-bold text-dark"><?php echo $has_income ? number_format($wants_pct, 1) . '%' : 'n/a'; ?></span>
                     <span class="text-muted small">used</span>
                 </div>
             </div>
@@ -238,7 +239,7 @@ function getCircleOffset($pct) {
     <div class="col-md-4">
         <div class="glass-panel-premium p-4 h-100 text-center hover-lift position-relative">
             <div class="d-flex justify-content-between align-items-center mb-3">
-                <span class="badge rounded-pill <?php echo $savings_color === 'success' ? 'bg-success-subtle text-success' : 'bg-danger-subtle text-danger'; ?> px-3 py-1 fw-bold">
+                <span class="badge rounded-pill bg-<?php echo $savings_color; ?>-subtle text-<?php echo $savings_color; ?> px-3 py-1 fw-bold">
                     Target: 20%
                 </span>
                 <div class="p-2 rounded-circle bg-light d-flex align-items-center justify-content-center" style="width: 38px; height: 38px;">
@@ -250,7 +251,7 @@ function getCircleOffset($pct) {
                 <svg width="130" height="130" viewBox="0 0 120 120" style="transform: rotate(-90deg);">
                     <circle cx="60" cy="60" r="50" fill="transparent" stroke="rgba(var(--primary-rgb, 99, 102, 241), 0.08)" stroke-width="8"></circle>
                     <circle cx="60" cy="60" r="50" fill="transparent" 
-                            stroke="<?php echo $savings_color === 'success' ? 'url(#savingsGrad)' : 'url(#dangerGrad)'; ?>" 
+                            stroke="<?php echo $savings_color === 'success' ? 'url(#savingsGrad)' : ($has_income ? 'url(#dangerGrad)' : 'transparent'); ?>" 
                             stroke-width="8"
                             stroke-dasharray="314.16" 
                             stroke-dashoffset="<?php echo getCircleOffset($savings_pct); ?>" 
@@ -258,7 +259,7 @@ function getCircleOffset($pct) {
                             style="transition: stroke-dashoffset 0.8s ease-in-out;"></circle>
                 </svg>
                 <div class="position-absolute d-flex flex-column align-items-center">
-                    <span class="fs-4 fw-bold text-dark"><?php echo number_format(max(0, $savings_pct), 1); ?>%</span>
+                    <span class="fs-4 fw-bold text-dark"><?php echo $has_income ? number_format(max(0, $savings_pct), 1) . '%' : 'n/a'; ?></span>
                     <span class="text-muted small">saved</span>
                 </div>
             </div>
@@ -278,7 +279,7 @@ function getCircleOffset($pct) {
 
 <!-- Section: Category Limits vs Actuals -->
 <div class="glass-panel-premium p-4 mb-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="d-flex flex-wrap gap-3 justify-content-between align-items-center mb-4">
         <div>
             <h5 class="fw-bold mb-1">Category Budgets vs Actuals</h5>
             <p class="text-muted small mb-0">Live trackers matching your actual category spending with defined constraints</p>
@@ -307,11 +308,8 @@ function getCircleOffset($pct) {
     </div>
 
     <?php
-    // Fetch specifically defined budgets
-    // ORDER BY id: if legacy data holds several rows per category, the latest one wins
-    $stmt = $pdo->prepare("SELECT category, amount FROM budgets WHERE tenant_id = ? AND month = ? AND year = ? ORDER BY id");
-    $stmt->execute([$_SESSION['tenant_id'], $month, $year]);
-    $cat_budgets = $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
+    // This month's budgets, including amounts carried over from earlier months
+    $cat_budgets = BudgetHelper::effective($pdo, (int) $_SESSION['tenant_id'], (int) $month, (int) $year);
     ?>
 
     <?php if (empty($cat_budgets)): ?>
@@ -326,9 +324,9 @@ function getCircleOffset($pct) {
         </div>
     <?php else: ?>
         <div class="row g-4">
-            <?php foreach ($cat_budgets as $cat => $limit):
+            <?php foreach ($cat_budgets as $cat => $budget):
                 $spent = (float) ($expenses[$cat] ?? 0);
-                $limit = (float) $limit;
+                $limit = $budget['effective'];
                 $pct = $limit > 0 ? ($spent / $limit) * 100 : 0;
                 $var = $limit - $spent;
                 // Same thresholds as the alert emails
@@ -341,7 +339,7 @@ function getCircleOffset($pct) {
                 }
                 // The bar spans 0..max(100%, over threshold) so both markers fit
                 $scale = max(100, $over_pct);
-                $bar_width = min($pct, $scale) / $scale * 100;
+                $bar_width = max(0, min($pct, $scale)) / $scale * 100; // refunds can make the total negative
                 $warn_pos = $warn_pct / $scale * 100;
                 $over_pos = $over_pct / $scale * 100;
                 ?>
@@ -388,17 +386,22 @@ function getCircleOffset($pct) {
                         </div>
 
                         <div class="d-flex justify-content-between small text-muted mb-2">
-                            <span>Spent: <strong>AED <?php echo number_format($spent); ?></strong></span>
-                            <span>Limit: AED <?php echo number_format($limit); ?></span>
+                            <span>Spent: <strong class="blur-sensitive">AED <?php echo number_format($spent); ?></strong></span>
+                            <span>Limit: <span class="blur-sensitive">AED <?php echo number_format($limit); ?></span></span>
                         </div>
+                        <?php if ($budget['carried'] > 0): ?>
+                            <div class="small text-muted mb-2">
+                                <i class="fa-solid fa-rotate-right me-1"></i>Includes <span class="blur-sensitive">AED <?php echo number_format($budget['carried'], 2); ?></span> carried over
+                            </div>
+                        <?php endif; ?>
 
                         <?php if ($var < 0): ?>
                             <div class="text-danger x-small fw-bold d-flex align-items-center gap-1">
-                                <i class="fa-solid fa-triangle-exclamation"></i> Over budget by AED <?php echo number_format(abs($var)); ?>
+                                <i class="fa-solid fa-triangle-exclamation"></i> Over budget by <span class="blur-sensitive">AED <?php echo number_format(abs($var)); ?></span>
                             </div>
                         <?php else: ?>
                             <div class="text-success x-small fw-bold d-flex align-items-center gap-1">
-                                <i class="fa-solid fa-circle-check"></i> AED <?php echo number_format($var); ?> safe to spend
+                                <i class="fa-solid fa-circle-check"></i> <span class="blur-sensitive">AED <?php echo number_format($var); ?></span> safe to spend
                             </div>
                         <?php endif; ?>
                     </div>
@@ -418,7 +421,15 @@ function getCircleOffset($pct) {
     </div>
     
     <div class="d-flex flex-column gap-3">
-        <?php if ($savings_pct >= 20): ?>
+        <?php if (!$has_income): ?>
+            <div class="d-flex align-items-start gap-3 p-3 rounded-4 bg-light text-muted">
+                <i class="fa-solid fa-circle-info fa-lg mt-1"></i>
+                <div>
+                    <h6 class="fw-bold mb-1">Savings Rate Not Available</h6>
+                    <p class="small mb-0">Add this month's income to see how your needs, wants and savings compare with it.</p>
+                </div>
+            </div>
+        <?php elseif ($savings_pct >= 20): ?>
             <div class="d-flex align-items-start gap-3 p-3 rounded-4 bg-success-subtle bg-opacity-25 border border-success border-opacity-10 text-success">
                 <i class="fa-solid fa-circle-check fa-lg mt-1"></i>
                 <div>
@@ -448,9 +459,10 @@ function getCircleOffset($pct) {
 
         <?php
         $over_cats = [];
-        foreach ($cat_budgets as $cat => $limit) {
+        foreach ($cat_budgets as $cat => $budget) {
             // Same rule as the alert emails (BudgetAlertHelper): spent % of target >= the over threshold
-            if ((float) $limit > 0 && ((float) ($expenses[$cat] ?? 0) / (float) $limit) * 100 >= $over_pct) {
+            $limit = (float) $budget['effective'];
+            if ($limit > 0 && ((float) ($expenses[$cat] ?? 0) / $limit) * 100 >= $over_pct) {
                 $over_cats[] = $cat;
             }
         }

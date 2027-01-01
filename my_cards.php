@@ -13,14 +13,15 @@ Bootstrap::init();
 Layout::header();
 Layout::sidebar();
 
-// Fetch cards with their outstanding: all card spend minus all payments up to today (the same
+// Fetch cards with their outstanding: card spend minus payments, both up to today (the same
 // estimate as CardCycleHelper::outstanding_estimate), so a payment never makes usage negative
 try {
     $stmt = $pdo->prepare("
         SELECT c.*,
         (SELECT SUM(amount) FROM expenses e
          WHERE e.card_id = c.id
-         AND e.tenant_id = c.tenant_id) as total_expenses,
+         AND e.tenant_id = c.tenant_id
+         AND e.expense_date <= CURDATE()) as total_expenses,
         (SELECT SUM(amount) FROM card_payments p
          WHERE p.card_id = c.id
          AND p.tenant_id = c.tenant_id
@@ -153,7 +154,7 @@ try {
                     } elseif ($cy['due_remaining'] <= 0) {
                         $dueBadge = 'Nothing due';
                     } else {
-                        $dueBadge = CardCycleHelper::dueLabel($cy['days_to_due']);
+                        $dueBadge = CardCycleHelper::dueLabel($cy['days_to_due'], $cy['carried_over']);
                     }
                     ?>
                     <!-- Billing cycle strip -->
@@ -260,7 +261,7 @@ try {
 
                     <!-- Card Actions -->
                     <div class="d-flex gap-2 justify-content-end pt-3 border-top">
-                        <a href="view_card.php?id=<?php echo (int) $card['id']; ?>" class="btn btn-sm btn-outline-primary rounded-pill px-3" title="Details & billing cycle">
+                        <a href="view_card.php?id=<?php echo (int) $card['id']; ?>" class="btn btn-sm btn-outline-primary rounded-pill px-3" title="Details, billing cycle &amp; payment history">
                             <i class="fa-solid fa-eye"></i>
                         </a>
                         <?php if (!empty($card['bank_url']) && preg_match('#^https?://#i', $card['bank_url'])): ?>
@@ -279,9 +280,11 @@ try {
                                     </button>
                                 </form>
                             <?php endif; ?>
-                            <a href="pay_card.php?card_id=<?php echo (int) $card['id']; ?>" class="btn btn-sm btn-success text-white rounded-pill px-3">
-                                <i class="fa-solid fa-receipt me-1"></i> Pay
-                            </a>
+                            <?php if (strtolower((string) $card['card_type']) === 'credit'): ?>
+                                <a href="pay_card.php?card_id=<?php echo (int) $card['id']; ?>" class="btn btn-sm btn-success text-white rounded-pill px-3">
+                                    <i class="fa-solid fa-receipt me-1"></i> Pay
+                                </a>
+                            <?php endif; ?>
                             <a href="edit_card.php?id=<?php echo (int) $card['id']; ?>" class="btn btn-sm btn-light text-muted rounded-pill px-3" title="Edit">
                                 <i class="fa-solid fa-pen"></i>
                             </a>
@@ -289,7 +292,7 @@ try {
                                 <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
                                 <input type="hidden" name="action" value="delete_card">
                                 <input type="hidden" name="id" value="<?php echo (int) $card['id']; ?>">
-                                <button type="submit" class="btn btn-sm btn-light text-danger rounded-pill px-3" title="Delete" data-confirm="<?php echo Html::e('Delete ' . $card['bank_name'] . ' ' . $card['card_name'] . '?'); ?>">
+                                <button type="submit" class="btn btn-sm btn-light text-danger rounded-pill px-3" title="Delete" data-confirm="<?php echo Html::e('Delete ' . $card['bank_name'] . ' ' . $card['card_name'] . '? Its recorded payments will be permanently deleted, its expenses are kept as Cash, and the reconciliation of past months can change.'); ?>">
                                     <i class="fa-solid fa-trash"></i>
                                 </button>
                             </form>

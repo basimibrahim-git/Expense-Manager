@@ -101,21 +101,13 @@ function isFlightCurrentlyActive($flight_number) {
 }
 
 /**
- * Automatically determines flight status based on departure date and live ADS-B status.
+ * Automatically determines flight status based on departure date, live ADS-B status and, when known,
+ * the arrival time in $flight_info (from fetchFlightDataFromAPI).
  */
-function getAutomaticFlightStatus($flight_number, $flight_date) {
-    if (empty($flight_number)) {
-        return 'No Flight';
-    }
-    
-    $today = date('Y-m-d');
-    
-    if ($flight_date > $today) {
-        return 'Scheduled';
-    }
-    
-    if ($flight_date < $today) {
-        return 'Landed';
+function getAutomaticFlightStatus($flight_number, $flight_date, ?array $flight_info = null) {
+    $status = getStoredFlightStatus($flight_number, $flight_date, null);
+    if ($status !== 'Scheduled' || $flight_date > date('Y-m-d')) {
+        return $status;
     }
     
     // Flight is scheduled for today - check live ADSB status
@@ -123,7 +115,59 @@ function getAutomaticFlightStatus($flight_number, $flight_date) {
         return 'Active';
     }
     
+    // Not in the air: landed if this day's flight has passed its arrival time
+    if ($flight_info && $flight_info['flight_date'] === $flight_date
+        && $flight_info['arrival_ts'] !== null && $flight_info['arrival_ts'] <= time()) {
+        return 'Landed';
+    }
+    
     return 'Scheduled';
+}
+
+/**
+ * Flight status without calling any API: decided by the date, or the last saved status on the day itself.
+ */
+function getStoredFlightStatus($flight_number, $flight_date, $saved_status) {
+    if (empty($flight_number)) {
+        return 'No Flight';
+    }
+    
+    $today = date('Y-m-d');
+    if ($flight_date > $today) {
+        return 'Scheduled';
+    }
+    if ($flight_date < $today) {
+        return 'Landed';
+    }
+    return $saved_status ?: 'Scheduled';
+}
+
+/**
+ * Same flight number, ignoring case and spaces.
+ */
+function isSameFlight($a, $b) {
+    $norm = fn($v) => strtoupper(str_replace(' ', '', (string) $v));
+    return $norm($a) === $norm($b);
+}
+
+/**
+ * Best known arrival moment (actual, else estimated, else scheduled) as a Unix timestamp, or null.
+ * The API gives airport-local times labelled +00:00, so only the clock part is used with its timezone.
+ */
+function flightArrivalTimestamp($arrival): ?int {
+    if (!is_array($arrival) || !is_string($arrival['timezone'] ?? null)) {
+        return null;
+    }
+    foreach (['actual', 'estimated', 'scheduled'] as $key) {
+        if (is_string($arrival[$key] ?? null) && strlen($arrival[$key]) >= 16) {
+            try {
+                return (new DateTimeImmutable(substr($arrival[$key], 0, 16), new DateTimeZone($arrival['timezone'])))->getTimestamp();
+            } catch (Throwable $e) {
+                return null;
+            }
+        }
+    }
+    return null;
 }
 
 /**
@@ -168,6 +212,8 @@ function fetchFlightDataFromAPI($flight_number) {
                 'time' => $time,
                 'dep_airport' => $code($data['departure']['iata'] ?? null),
                 'arr_airport' => $code($data['arrival']['iata'] ?? null),
+                'flight_date' => $data['flight_date'] ?? null,
+                'arrival_ts' => flightArrivalTimestamp($data['arrival'] ?? null),
             ];
         }
     }
@@ -241,30 +287,18 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
 
         // Automatic Flight Details Fetching
-        $out_dep = null;
-        $out_arr = null;
-        if (!empty($outbound)) {
-            $flight_info = fetchFlightDataFromAPI($outbound);
-            if ($flight_info) {
-                if (empty($outbound_time)) $outbound_time = $flight_info['time'];
-                $out_dep = $flight_info['dep_airport'];
-                $out_arr = $flight_info['arr_airport'];
-            }
-        }
+        $out_info = empty($outbound) ? null : fetchFlightDataFromAPI($outbound);
+        if (empty($outbound_time)) $outbound_time = $out_info['time'] ?? '';
+        $out_dep = $out_info['dep_airport'] ?? null;
+        $out_arr = $out_info['arr_airport'] ?? null;
 
-        $ret_dep = null;
-        $ret_arr = null;
-        if (!empty($return)) {
-            $flight_info = fetchFlightDataFromAPI($return);
-            if ($flight_info) {
-                if (empty($return_time)) $return_time = $flight_info['time'];
-                $ret_dep = $flight_info['dep_airport'];
-                $ret_arr = $flight_info['arr_airport'];
-            }
-        }
+        $ret_info = empty($return) ? null : fetchFlightDataFromAPI($return);
+        if (empty($return_time)) $return_time = $ret_info['time'] ?? '';
+        $ret_dep = $ret_info['dep_airport'] ?? null;
+        $ret_arr = $ret_info['arr_airport'] ?? null;
 
-        $outbound_status = getAutomaticFlightStatus($outbound, $start_date);
-        $return_status = getAutomaticFlightStatus($return, $end_date);
+        $outbound_status = getAutomaticFlightStatus($outbound, $start_date, $out_info);
+        $return_status = getAutomaticFlightStatus($return, $end_date, $ret_info);
 
         $stmt = $pdo->prepare("INSERT INTO trips (user_id, tenant_id, location, start_date, end_date, outbound_flight_number, return_flight_number, outbound_flight_status, return_flight_status, outbound_flight_time, return_flight_time, outbound_dep_airport, outbound_arr_airport, return_dep_airport, return_arr_airport) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         $stmt->execute([
@@ -304,30 +338,28 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
 
         // Automatic Flight Details Fetching
-        $out_dep = null;
-        $out_arr = null;
-        if (!empty($outbound)) {
-            $flight_info = fetchFlightDataFromAPI($outbound);
-            if ($flight_info) {
-                if (empty($outbound_time)) $outbound_time = $flight_info['time'];
-                $out_dep = $flight_info['dep_airport'];
-                $out_arr = $flight_info['arr_airport'];
-            }
+        // When the API has no answer, keep the saved airports of an unchanged flight number
+        $old_stmt = $pdo->prepare("SELECT * FROM trips WHERE id = ? AND tenant_id = ?");
+        $old_stmt->execute([$id, $tenant_id]);
+        $old = $old_stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$old) {
+            Flash::redirect('travel_planner.php', 'error', 'Trip not found.');
         }
+        $same_out = isSameFlight($outbound, $old['outbound_flight_number']);
+        $same_ret = isSameFlight($return, $old['return_flight_number']);
 
-        $ret_dep = null;
-        $ret_arr = null;
-        if (!empty($return)) {
-            $flight_info = fetchFlightDataFromAPI($return);
-            if ($flight_info) {
-                if (empty($return_time)) $return_time = $flight_info['time'];
-                $ret_dep = $flight_info['dep_airport'];
-                $ret_arr = $flight_info['arr_airport'];
-            }
-        }
+        $out_info = empty($outbound) ? null : fetchFlightDataFromAPI($outbound);
+        if (empty($outbound_time)) $outbound_time = $out_info['time'] ?? '';
+        $out_dep = $out_info['dep_airport'] ?? ($same_out ? $old['outbound_dep_airport'] : null);
+        $out_arr = $out_info['arr_airport'] ?? ($same_out ? $old['outbound_arr_airport'] : null);
 
-        $outbound_status = getAutomaticFlightStatus($outbound, $start_date);
-        $return_status = getAutomaticFlightStatus($return, $end_date);
+        $ret_info = empty($return) ? null : fetchFlightDataFromAPI($return);
+        if (empty($return_time)) $return_time = $ret_info['time'] ?? '';
+        $ret_dep = $ret_info['dep_airport'] ?? ($same_ret ? $old['return_dep_airport'] : null);
+        $ret_arr = $ret_info['arr_airport'] ?? ($same_ret ? $old['return_arr_airport'] : null);
+
+        $outbound_status = getAutomaticFlightStatus($outbound, $start_date, $out_info);
+        $return_status = getAutomaticFlightStatus($return, $end_date, $ret_info);
 
         $stmt = $pdo->prepare("UPDATE trips SET location = ?, start_date = ?, end_date = ?, outbound_flight_number = ?, return_flight_number = ?, outbound_flight_status = ?, return_flight_status = ?, outbound_flight_time = ?, return_flight_time = ?, outbound_dep_airport = ?, outbound_arr_airport = ?, return_dep_airport = ?, return_arr_airport = ? WHERE id = ? AND tenant_id = ?");
         $stmt->execute([
@@ -408,43 +440,31 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             Flash::redirect('travel_planner.php', 'error', 'Trip not found.');
         }
 
-        $out_live = getAutomaticFlightStatus($trip['outbound_flight_number'], $trip['start_date']);
-        $ret_live = getAutomaticFlightStatus($trip['return_flight_number'], $trip['end_date']);
+        $out_info = empty($trip['outbound_flight_number']) ? null : fetchFlightDataFromAPI($trip['outbound_flight_number']);
+        $ret_info = empty($trip['return_flight_number']) ? null : fetchFlightDataFromAPI($trip['return_flight_number']);
 
-        $out_time = null;
-        $out_dep = null;
-        $out_arr = null;
-        if (!empty($trip['outbound_flight_number'])) {
-            $flight_info = fetchFlightDataFromAPI($trip['outbound_flight_number']);
-            if ($flight_info) {
-                $out_time = $flight_info['time'];
-                $out_dep = $flight_info['dep_airport'];
-                $out_arr = $flight_info['arr_airport'];
-            }
-        }
+        $out_live = getAutomaticFlightStatus($trip['outbound_flight_number'], $trip['start_date'], $out_info);
+        $ret_live = getAutomaticFlightStatus($trip['return_flight_number'], $trip['end_date'], $ret_info);
 
-        $ret_time = null;
-        $ret_dep = null;
-        $ret_arr = null;
-        if (!empty($trip['return_flight_number'])) {
-            $flight_info = fetchFlightDataFromAPI($trip['return_flight_number']);
-            if ($flight_info) {
-                $ret_time = $flight_info['time'];
-                $ret_dep = $flight_info['dep_airport'];
-                $ret_arr = $flight_info['arr_airport'];
-            }
-        }
+        // A flight already saved as landed today does not go back to "Scheduled" when the API has no answer
+        if ($out_live === 'Scheduled' && $trip['start_date'] === date('Y-m-d') && $trip['outbound_flight_status'] === 'Landed') $out_live = 'Landed';
+        if ($ret_live === 'Scheduled' && $trip['end_date'] === date('Y-m-d') && $trip['return_flight_status'] === 'Landed') $ret_live = 'Landed';
 
-        $update_stmt = $pdo->prepare("UPDATE trips SET outbound_flight_status = ?, return_flight_status = ?, outbound_flight_time = ?, return_flight_time = ?, outbound_dep_airport = ?, outbound_arr_airport = ?, return_dep_airport = ?, return_arr_airport = ? WHERE id = ? AND tenant_id = ?");
+        // COALESCE keeps the saved value for everything the API did not return
+        $update_stmt = $pdo->prepare("UPDATE trips SET outbound_flight_status = ?, return_flight_status = ?,
+            outbound_flight_time = COALESCE(?, outbound_flight_time), return_flight_time = COALESCE(?, return_flight_time),
+            outbound_dep_airport = COALESCE(?, outbound_dep_airport), outbound_arr_airport = COALESCE(?, outbound_arr_airport),
+            return_dep_airport = COALESCE(?, return_dep_airport), return_arr_airport = COALESCE(?, return_arr_airport)
+            WHERE id = ? AND tenant_id = ?");
         $update_stmt->execute([
             $out_live,
             $ret_live,
-            $out_time,
-            $ret_time,
-            $out_dep,
-            $out_arr,
-            $ret_dep,
-            $ret_arr,
+            $out_info['time'] ?? null,
+            $ret_info['time'] ?? null,
+            $out_info['dep_airport'] ?? null,
+            $out_info['arr_airport'] ?? null,
+            $ret_info['dep_airport'] ?? null,
+            $ret_info['arr_airport'] ?? null,
             (int) $trip['id'],
             $tenant_id
         ]);
@@ -474,56 +494,9 @@ if ($selected_trip_id) {
     $selected_trip = $stmt->fetch(PDO::FETCH_ASSOC);
 
     if ($selected_trip) {
-        // Live flight status for this view (display only, see below)
-        $out_live = getAutomaticFlightStatus($selected_trip['outbound_flight_number'], $selected_trip['start_date']);
-        $ret_live = getAutomaticFlightStatus($selected_trip['return_flight_number'], $selected_trip['end_date']);
-        
-        $update_fields = [];
-        $update_params = [];
-        
-        if ($out_live !== $selected_trip['outbound_flight_status']) {
-            $update_fields[] = "outbound_flight_status = ?";
-            $update_params[] = $out_live;
-            $selected_trip['outbound_flight_status'] = $out_live;
-        }
-        
-        if ($ret_live !== $selected_trip['return_flight_status']) {
-            $update_fields[] = "return_flight_status = ?";
-            $update_params[] = $ret_live;
-            $selected_trip['return_flight_status'] = $ret_live;
-        }
-        
-        // Auto-fetch missing times and airport codes on detailed view load dynamically
-        if ((empty($selected_trip['outbound_flight_time']) || empty($selected_trip['outbound_dep_airport'])) && !empty($selected_trip['outbound_flight_number'])) {
-            $fetched = fetchFlightDataFromAPI($selected_trip['outbound_flight_number']);
-            if ($fetched) {
-                $update_fields[] = "outbound_flight_time = ?, outbound_dep_airport = ?, outbound_arr_airport = ?";
-                $update_params[] = $fetched['time'];
-                $update_params[] = $fetched['dep_airport'];
-                $update_params[] = $fetched['arr_airport'];
-                
-                $selected_trip['outbound_flight_time'] = $fetched['time'];
-                $selected_trip['outbound_dep_airport'] = $fetched['dep_airport'];
-                $selected_trip['outbound_arr_airport'] = $fetched['arr_airport'];
-            }
-        }
-        
-        if ((empty($selected_trip['return_flight_time']) || empty($selected_trip['return_dep_airport'])) && !empty($selected_trip['return_flight_number'])) {
-            $fetched = fetchFlightDataFromAPI($selected_trip['return_flight_number']);
-            if ($fetched) {
-                $update_fields[] = "return_flight_time = ?, return_dep_airport = ?, return_arr_airport = ?";
-                $update_params[] = $fetched['time'];
-                $update_params[] = $fetched['dep_airport'];
-                $update_params[] = $fetched['arr_airport'];
-                
-                $selected_trip['return_flight_time'] = $fetched['time'];
-                $selected_trip['return_dep_airport'] = $fetched['dep_airport'];
-                $selected_trip['return_arr_airport'] = $fetched['arr_airport'];
-            }
-        }
-        
-        // Viewing a trip never writes to the database (GET, and read-only users, must not modify data):
-        // the live values above are shown for this view only; the "Refresh flights" POST action saves them.
+        // Viewing a trip calls no flight API and writes nothing: the "Refresh Flight Info" button (POST) does both.
+        $selected_trip['outbound_flight_status'] = getStoredFlightStatus($selected_trip['outbound_flight_number'], $selected_trip['start_date'], $selected_trip['outbound_flight_status']);
+        $selected_trip['return_flight_status'] = getStoredFlightStatus($selected_trip['return_flight_number'], $selected_trip['end_date'], $selected_trip['return_flight_status']);
 
         $stmt = $pdo->prepare("SELECT * FROM trip_expenses WHERE trip_id = ? AND tenant_id = ? ORDER BY expense_date DESC");
         $stmt->execute([$selected_trip_id, $tenant_id]);
@@ -568,7 +541,20 @@ Layout::sidebar();
         justify-content: space-between;
         padding: 2rem;
     }
+    @media (max-width: 767.98px) {
+        .trip-hero-banner {
+            height: auto;
+        }
+        .trip-hero-overlay {
+            position: relative;
+            min-height: 280px;
+            padding: 1.25rem;
+            gap: 1.5rem;
+        }
+    }
     .hero-top-nav {
+        flex-wrap: wrap;
+        gap: 0.5rem;
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -729,7 +715,7 @@ Layout::sidebar();
                 <a href="travel_planner.php" class="btn btn-sm hero-glass-button">
                     <i class="fa-solid fa-arrow-left me-1.5"></i> Back to Trips
                 </a>
-                <div class="d-flex gap-2">
+                <div class="d-flex flex-wrap gap-2">
                     <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
                         <form method="POST" class="d-inline m-0">
                             <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
@@ -746,18 +732,18 @@ Layout::sidebar();
                 </div>
             </div>
             
-            <div class="d-flex justify-content-between align-items-end w-100 flex-wrap mt-auto">
+            <div class="d-flex justify-content-between align-items-end w-100 flex-wrap gap-2 mt-auto">
                 <div>
-                    <h1 class="display-5 fw-bold text-white mb-1"><?php echo htmlspecialchars($selected_trip['location']); ?></h1>
+                    <h1 class="h3 fw-bold mb-1 text-white"><?php echo htmlspecialchars($selected_trip['location']); ?></h1>
                     <p class="text-white-50 mb-0">
                         <i class="fa-regular fa-calendar-days me-1.5"></i> 
-                        <?php echo date('M d, Y', strtotime($selected_trip['start_date'])); ?> - <?php echo date('M d, Y', strtotime($selected_trip['end_date'])); ?>
-                        <span class="ms-2 px-2 py-0.5 rounded text-white bg-primary-subtle bg-opacity-25 small fs-8"><?php echo $status_label; ?></span>
+                        <?php echo date('d M Y', strtotime($selected_trip['start_date'])); ?> - <?php echo date('d M Y', strtotime($selected_trip['end_date'])); ?>
+                        <span class="d-inline-block text-nowrap ms-2 px-2 py-0.5 rounded text-white bg-primary-subtle bg-opacity-25 small fs-8"><?php echo $status_label; ?></span>
                     </p>
                 </div>
-                <div class="text-end">
+                <div class="text-md-end">
                     <span class="text-white-50 small d-block mb-1">Travel Budget Logged</span>
-                    <h2 class="display-6 fw-bold text-warning mb-0">AED <?php echo number_format($total_amount, 2); ?></h2>
+                    <h2 class="h3 fw-bold text-white mb-0 blur-sensitive">AED <?php echo number_format($total_amount, 2); ?></h2>
                 </div>
             </div>
         </div>
@@ -765,21 +751,21 @@ Layout::sidebar();
 
     <!-- Live Flight Status Board -->
     <div class="glass-panel p-4 mb-4 position-relative">
-        <h5 class="fw-bold mb-4 d-flex justify-content-between align-items-center">
+        <h5 class="fw-bold mb-4 d-flex flex-wrap gap-2 justify-content-between align-items-center">
             <span><i class="fa-solid fa-plane-departure text-primary me-2"></i> Live Flight Tracker</span>
-            <span class="badge bg-success-subtle text-success fs-7"><i class="fa-solid fa-circle-dot me-1"></i> ADS-B Auto Update</span>
+            <span class="badge bg-success-subtle text-success fs-7"><i class="fa-solid fa-circle-dot me-1"></i> ADS-B, updated on refresh</span>
         </h5>
         
         <div class="row g-4">
             <!-- Outbound Flight Card -->
             <div class="col-lg-6">
-                <div class="flight-tracker-card p-4 rounded-3 h-100 position-relative overflow-hidden bg-light border border-light-subtle">
+                <div class="flight-tracker-card p-4 rounded-3 h-100 position-relative overflow-hidden bg-light border">
                     <i class="fa-solid fa-cloud cloud-bg"></i>
                     
                     <div class="d-flex justify-content-between align-items-start mb-3">
                         <div>
                             <span class="text-muted small fw-bold text-uppercase d-block mb-1">Outbound Flight</span>
-                            <h4 class="fw-bold text-dark mb-0">
+                            <h4 class="fw-bold text-body mb-0">
                                 <?php echo !empty($selected_trip['outbound_flight_number']) ? htmlspecialchars($selected_trip['outbound_flight_number']) : 'Not Added'; ?>
                             </h4>
                         </div>
@@ -788,7 +774,7 @@ Layout::sidebar();
                                 <span class="badge bg-dark text-white font-monospace mb-1 px-2.5 py-1">
                                     <i class="fa-regular fa-clock me-1"></i> <?php echo formatFlightTime($selected_trip['outbound_flight_time']); ?>
                                 </span>
-                                <span class="text-muted small d-block"><?php echo date('M d, Y', strtotime($selected_trip['start_date'])); ?></span>
+                                <span class="text-muted small d-block"><?php echo date('d M Y', strtotime($selected_trip['start_date'])); ?></span>
                             </div>
                         <?php endif; ?>
                     </div>
@@ -823,20 +809,20 @@ Layout::sidebar();
                             <div class="airport-code text-end font-monospace text-primary"><?php echo Html::e($out_arr); ?></div>
                         </div>
                         
-                        <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top border-light">
+                        <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top">
                             <span class="text-muted small">Status</span>
                             <?php 
                             $badge_class = 'bg-secondary';
-                            if ($out_status === 'Active') $badge_class = 'bg-info text-dark';
+                            if ($out_status === 'Active') $badge_class = 'text-bg-info';
                             elseif ($out_status === 'Landed') $badge_class = 'bg-success';
-                            elseif ($out_status === 'Delayed') $badge_class = 'bg-warning text-dark';
+                            elseif ($out_status === 'Delayed') $badge_class = 'text-bg-warning';
                             elseif ($out_status === 'Cancelled') $badge_class = 'bg-danger';
                             ?>
                             <span class="badge <?php echo $badge_class; ?> px-3 py-1.5 fs-7 fw-semibold"><?php echo Html::e($out_status); ?></span>
                         </div>
                     <?php else: ?>
                         <div class="text-center py-4">
-                            <p class="text-muted mb-0 small">No outbound flight code provided. Edit trip to add flight information.</p>
+                            <p class="text-muted mb-0 small">No outbound flight code provided.<?php echo (($_SESSION['permission'] ?? 'edit') !== 'read_only') ? ' Edit trip to add flight information.' : ''; ?></p>
                         </div>
                     <?php endif; ?>
                 </div>
@@ -844,13 +830,13 @@ Layout::sidebar();
 
             <!-- Return Flight Card -->
             <div class="col-lg-6">
-                <div class="flight-tracker-card p-4 rounded-3 h-100 position-relative overflow-hidden bg-light border border-light-subtle">
+                <div class="flight-tracker-card p-4 rounded-3 h-100 position-relative overflow-hidden bg-light border">
                     <i class="fa-solid fa-cloud cloud-bg" style="left: -10px; right: auto;"></i>
                     
                     <div class="d-flex justify-content-between align-items-start mb-3">
                         <div>
                             <span class="text-muted small fw-bold text-uppercase d-block mb-1">Return Flight</span>
-                            <h4 class="fw-bold text-dark mb-0">
+                            <h4 class="fw-bold text-body mb-0">
                                 <?php echo !empty($selected_trip['return_flight_number']) ? htmlspecialchars($selected_trip['return_flight_number']) : 'Not Added'; ?>
                             </h4>
                         </div>
@@ -859,7 +845,7 @@ Layout::sidebar();
                                 <span class="badge bg-dark text-white font-monospace mb-1 px-2.5 py-1">
                                     <i class="fa-regular fa-clock me-1"></i> <?php echo formatFlightTime($selected_trip['return_flight_time']); ?>
                                 </span>
-                                <span class="text-muted small d-block"><?php echo date('M d, Y', strtotime($selected_trip['end_date'])); ?></span>
+                                <span class="text-muted small d-block"><?php echo date('d M Y', strtotime($selected_trip['end_date'])); ?></span>
                             </div>
                         <?php endif; ?>
                     </div>
@@ -894,20 +880,20 @@ Layout::sidebar();
                             <div class="airport-code text-end font-monospace text-primary"><?php echo Html::e($ret_arr); ?></div>
                         </div>
                         
-                        <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top border-light">
+                        <div class="d-flex justify-content-between align-items-center mt-3 pt-3 border-top">
                             <span class="text-muted small">Status</span>
                             <?php 
                             $badge_class = 'bg-secondary';
-                            if ($ret_status === 'Active') $badge_class = 'bg-info text-dark';
+                            if ($ret_status === 'Active') $badge_class = 'text-bg-info';
                             elseif ($ret_status === 'Landed') $badge_class = 'bg-success';
-                            elseif ($ret_status === 'Delayed') $badge_class = 'bg-warning text-dark';
+                            elseif ($ret_status === 'Delayed') $badge_class = 'text-bg-warning';
                             elseif ($ret_status === 'Cancelled') $badge_class = 'bg-danger';
                             ?>
                             <span class="badge <?php echo $badge_class; ?> px-3 py-1.5 fs-7 fw-semibold"><?php echo Html::e($ret_status); ?></span>
                         </div>
                     <?php else: ?>
                         <div class="text-center py-4">
-                            <p class="text-muted mb-0 small">No return flight code provided. Edit trip to add flight information.</p>
+                            <p class="text-muted mb-0 small">No return flight code provided.<?php echo (($_SESSION['permission'] ?? 'edit') !== 'read_only') ? ' Edit trip to add flight information.' : ''; ?></p>
                         </div>
                     <?php endif; ?>
                 </div>
@@ -921,7 +907,7 @@ Layout::sidebar();
         <div class="col-lg-4">
             <div class="glass-panel p-4 h-100">
                 <h5 class="fw-bold mb-3"><i class="fa-solid fa-chart-pie text-primary me-2"></i> Category Breakdown</h5>
-                <h3 class="fw-bold text-primary mb-3">AED <?php echo number_format($total_amount, 2); ?></h3>
+                <h3 class="fw-bold text-primary mb-3 blur-sensitive">AED <?php echo number_format($total_amount, 2); ?></h3>
 
                 <?php if (empty($trip_expenses)): ?>
                     <p class="text-muted small mb-0">No expenses logged yet.</p>
@@ -940,10 +926,10 @@ Layout::sidebar();
                             <div>
                                 <div class="d-flex justify-content-between small mb-1">
                                     <span class="fw-medium"><?php echo htmlspecialchars($tag); ?></span>
-                                    <span class="fw-bold text-dark">AED <?php echo number_format($amt, 2); ?> <span class="text-muted font-normal" style="font-size:0.75rem;">(<?php echo round($percent); ?>%)</span></span>
+                                    <span class="fw-bold text-body"><span class="blur-sensitive">AED <?php echo number_format($amt, 2); ?></span> <span class="text-muted font-normal" style="font-size:0.75rem;">(<?php echo round($percent); ?>%)</span></span>
                                 </div>
-                                <div class="progress" style="height: 6px; background: #e2e8f0;">
-                                    <div class="progress-bar bg-primary" role="progressbar" style="width: <?php echo $percent; ?>%"></div>
+                                <div class="progress" style="height: 6px;">
+                                    <div class="progress-bar bg-primary" role="progressbar" aria-label="<?php echo Html::e($tag); ?>" aria-valuenow="<?php echo round($percent); ?>" aria-valuemin="0" aria-valuemax="100" style="width: <?php echo $percent; ?>%"></div>
                                 </div>
                             </div>
                         <?php endforeach; ?>
@@ -968,10 +954,10 @@ Layout::sidebar();
                     <table class="table table-hover align-middle">
                         <thead>
                             <tr class="small text-muted text-uppercase">
-                                <th>Date</th>
+                                <th class="d-none d-md-table-cell">Date</th>
                                 <th>Description</th>
-                                <th>Category</th>
-                                <th>Amount</th>
+                                <th class="d-none d-md-table-cell">Category</th>
+                                <th class="d-none d-md-table-cell">Amount</th>
                                 <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
                                     <th class="text-end">Action</th>
                                 <?php endif; ?>
@@ -988,14 +974,18 @@ Layout::sidebar();
                             <?php else: ?>
                                 <?php foreach ($trip_expenses as $exp): ?>
                                     <tr>
-                                        <td><?php echo date('M d, Y', strtotime($exp['expense_date'])); ?></td>
-                                        <td><span class="fw-semibold"><?php echo htmlspecialchars($exp['description']); ?></span></td>
+                                        <td class="d-none d-md-table-cell text-nowrap"><?php echo date('d M Y', strtotime($exp['expense_date'])); ?></td>
                                         <td>
+                                            <span class="fw-semibold text-break"><?php echo htmlspecialchars($exp['description']); ?></span>
+                                            <div class="d-md-none small text-muted"><?php echo date('d M Y', strtotime($exp['expense_date'])); ?> &middot; <?php echo Html::e($exp['tag']); ?></div>
+                                            <div class="d-md-none fw-bold text-danger blur-sensitive">AED <?php echo number_format($exp['amount'], 2); ?></div>
+                                        </td>
+                                        <td class="d-none d-md-table-cell">
                                             <span class="tag-badge">
                                                 <?php echo htmlspecialchars($exp['tag']); ?>
                                             </span>
                                         </td>
-                                        <td><span class="fw-bold text-danger">AED <?php echo number_format($exp['amount'], 2); ?></span></td>
+                                        <td class="d-none d-md-table-cell"><span class="fw-bold text-danger text-nowrap blur-sensitive">AED <?php echo number_format($exp['amount'], 2); ?></span></td>
                                         <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
                                             <td class="text-end">
                                                 <form method="POST" style="display:inline;" data-confirm="Are you sure you want to delete this expense?">
@@ -1003,7 +993,7 @@ Layout::sidebar();
                                                     <input type="hidden" name="action" value="delete_expense">
                                                     <input type="hidden" name="id" value="<?php echo $exp['id']; ?>">
                                                     <input type="hidden" name="trip_id" value="<?php echo $selected_trip['id']; ?>">
-                                                    <button type="submit" class="btn btn-sm btn-link text-danger border-0 p-0"><i class="fa-solid fa-trash"></i></button>
+                                                    <button type="submit" class="btn btn-icon btn-outline-danger border-0" title="Delete" aria-label="<?php echo Html::e('Delete ' . $exp['description']); ?>"><i class="fa-solid fa-trash"></i></button>
                                                 </form>
                                             </td>
                                         <?php endif; ?>
@@ -1017,13 +1007,14 @@ Layout::sidebar();
         </div>
     </div>
 
+    <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
     <!-- Edit Trip Modal -->
-    <div class="modal fade" id="editTripModal" tabindex="-1">
+    <div class="modal fade" id="editTripModal" tabindex="-1" aria-labelledby="editTripModalLabel">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content glass-panel border-0">
                 <div class="modal-header border-0 pb-0">
-                    <h5 class="modal-title fw-bold">Edit Trip Details</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <h5 class="modal-title fw-bold" id="editTripModalLabel">Edit Trip Details</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <form method="POST">
@@ -1078,12 +1069,12 @@ Layout::sidebar();
     </div>
 
     <!-- Add Expense Modal -->
-    <div class="modal fade" id="addExpenseModal" tabindex="-1">
+    <div class="modal fade" id="addExpenseModal" tabindex="-1" aria-labelledby="addExpenseModalLabel">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content glass-panel border-0">
                 <div class="modal-header border-0 pb-0">
-                    <h5 class="modal-title fw-bold">Add Trip Expense</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <h5 class="modal-title fw-bold" id="addExpenseModalLabel">Add Trip Expense</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <form method="POST">
@@ -1141,6 +1132,7 @@ Layout::sidebar();
             }
         }
     </script>
+    <?php endif; ?>
 
 <?php else: ?>
     <!-- ---------------------------------------------------- -->
@@ -1189,19 +1181,19 @@ Layout::sidebar();
                     <div class="glass-panel p-4 h-100 border-top border-4 <?php echo $border_class; ?> d-flex flex-column justify-content-between" style="min-height: 280px;">
                         <div>
                             <div class="d-flex justify-content-between align-items-start mb-2">
-                                <h4 class="fw-bold text-dark mb-0"><?php echo htmlspecialchars($trip['location']); ?></h4>
-                                <span class="badge bg-light text-dark border"><?php echo $status_label; ?></span>
+                                <h4 class="fw-bold text-body mb-0"><?php echo htmlspecialchars($trip['location']); ?></h4>
+                                <span class="badge bg-light text-body border"><?php echo $status_label; ?></span>
                             </div>
                             <p class="small text-muted mb-3">
                                 <i class="fa-regular fa-calendar me-1"></i>
-                                <?php echo date('M d', strtotime($trip['start_date'])); ?> - <?php echo date('M d, Y', strtotime($trip['end_date'])); ?>
+                                <?php echo date('d M Y', strtotime($trip['start_date'])); ?> - <?php echo date('d M Y', strtotime($trip['end_date'])); ?>
                             </p>
 
                             <!-- Flight tracker summaries -->
                             <div class="p-3 bg-light rounded d-flex flex-column gap-2 mb-2">
                                 <div class="d-flex align-items-center justify-content-between small">
                                     <span><i class="fa-solid fa-plane-departure text-primary me-1.5" style="font-size:0.8rem;"></i> Outbound</span>
-                                    <span class="fw-bold text-dark">
+                                    <span class="fw-bold text-body">
                                         <?php if (!empty($trip['outbound_flight_number'])): ?>
                                             <?php echo htmlspecialchars($trip['outbound_flight_number']); ?>
                                             <?php if (!empty($trip['outbound_flight_time'])): ?>
@@ -1214,7 +1206,7 @@ Layout::sidebar();
                                 </div>
                                 <div class="d-flex align-items-center justify-content-between small">
                                     <span><i class="fa-solid fa-plane-arrival text-primary me-1.5" style="font-size:0.8rem;"></i> Return</span>
-                                    <span class="fw-bold text-dark">
+                                    <span class="fw-bold text-body">
                                         <?php if (!empty($trip['return_flight_number'])): ?>
                                             <?php echo htmlspecialchars($trip['return_flight_number']); ?>
                                             <?php if (!empty($trip['return_flight_time'])): ?>
@@ -1231,10 +1223,10 @@ Layout::sidebar();
                         <div class="mt-4 pt-3 border-top d-flex align-items-center justify-content-between">
                             <div>
                                 <span class="small text-muted d-block">Expenses</span>
-                                <span class="fw-bold text-danger">AED <?php echo number_format($trip['total_expenses'], 2); ?></span>
+                                <span class="fw-bold text-danger text-nowrap blur-sensitive">AED <?php echo number_format($trip['total_expenses'], 2); ?></span>
                             </div>
-                            <div class="d-flex gap-1">
-                                <a href="travel_planner.php?trip_id=<?php echo $trip['id']; ?>" class="btn btn-sm btn-primary">
+                            <div class="d-flex align-items-center gap-2">
+                                <a href="travel_planner.php?trip_id=<?php echo $trip['id']; ?>" class="btn btn-sm btn-primary" aria-label="<?php echo Html::e('Manage trip to ' . $trip['location']); ?>">
                                     Manage
                                 </a>
                                 <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
@@ -1242,7 +1234,7 @@ Layout::sidebar();
                                         <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
                                         <input type="hidden" name="action" value="delete_trip">
                                         <input type="hidden" name="id" value="<?php echo $trip['id']; ?>">
-                                        <button type="submit" class="btn btn-sm btn-outline-danger border-0"><i class="fa-solid fa-trash"></i></button>
+                                        <button type="submit" class="btn btn-icon btn-outline-danger border-0" title="Delete" aria-label="<?php echo Html::e('Delete trip to ' . $trip['location']); ?>"><i class="fa-solid fa-trash"></i></button>
                                     </form>
                                 <?php endif; ?>
                             </div>
@@ -1253,13 +1245,14 @@ Layout::sidebar();
         </div>
     <?php endif; ?>
 
+    <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
     <!-- Add Trip Modal -->
-    <div class="modal fade" id="addTripModal" tabindex="-1">
+    <div class="modal fade" id="addTripModal" tabindex="-1" aria-labelledby="addTripModalLabel">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content glass-panel border-0">
                 <div class="modal-header border-0 pb-0">
-                    <h5 class="modal-title fw-bold">Plan New Trip</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                    <h5 class="modal-title fw-bold" id="addTripModalLabel">Plan New Trip</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
                     <form method="POST">
@@ -1311,6 +1304,7 @@ Layout::sidebar();
             </div>
         </div>
     </div>
+    <?php endif; ?>
 
 <?php endif; ?>
 

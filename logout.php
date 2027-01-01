@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/autoload.php';
 use App\Core\Bootstrap;
+use App\Helpers\AuditHelper;
 use App\Helpers\SecurityHelper;
 
 Bootstrap::init();
@@ -44,6 +45,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 // POST: verify CSRF token before destroying session
 SecurityHelper::verifyCsrfToken($_POST['csrf_token'] ?? '');
 
+AuditHelper::log($pdo, 'logout', "Signed out"); // no-op when nobody is signed in
 session_unset();
 session_destroy();
 header("Location: index.php");

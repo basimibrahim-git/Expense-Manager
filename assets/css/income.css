@@ -1,0 +1,199 @@
+/* Income, expense and bank balance maps, and the monthly income list. */
+
+/* Amount fields stay readable while they are being edited in privacy mode */
+body.privacy-mode input.blur-sensitive:focus {
+    color: var(--bs-body-color) !important;
+    text-shadow: none;
+}
+
+/* A canvas has a default width that would push the page wider than a phone */
+main canvas {
+    max-width: 100%;
+}
+
+.month-card {
+    border-radius: 16px;
+}
+
+/* Month header: arrows around the month and year pickers */
+.income-month-nav,
+.income-nav-form {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.income-nav-form .form-select {
+    width: auto;
+    min-width: 0;
+}
+
+.income-month-nav .btn {
+    flex: none;
+    white-space: nowrap;
+}
+
+/* 40px touch targets */
+.income-month-nav .btn-icon,
+.income-cell-actions .btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+}
+
+/* Monthly income list */
+.income-table {
+    --bs-table-bg: transparent; /* the panel behind supplies the colour */
+}
+
+.income-table th {
+    background: transparent;
+}
+
+.income-cell-amount {
+    white-space: nowrap;
+}
+
+.income-select-all {
+    display: none;
+}
+
+.income-bulk-bar {
+    min-width: 350px;
+    border-radius: 50px;
+}
+
+@media (max-width: 767.98px) {
+    /* Two columns of month cards: keep the amounts inside the card */
+    .month-card {
+        padding: 1rem 0.75rem !important;
+        min-height: 150px !important;
+    }
+
+    .month-card-amount {
+        font-size: 1.05rem;
+        overflow-wrap: anywhere;
+    }
+
+    /* Row 1: arrow, month, arrow. Row 2: year, Go, Add. */
+    .income-month-nav {
+        display: grid;
+        grid-template-columns: 40px minmax(0, 1.1fr) minmax(0, 0.7fr) minmax(0, 0.7fr) 40px;
+    }
+
+    .income-nav-form {
+        display: contents;
+    }
+
+    .income-nav-prev { grid-area: 1 / 1; }
+    .income-nav-form [name="month"] { grid-area: 1 / 2 / 2 / 5; width: 100%; }
+    .income-nav-form [name="year"] { grid-area: 2 / 1 / 3 / 3; width: 100%; }
+    .income-nav-next { grid-area: 1 / 5; }
+    .income-nav-form .btn { grid-area: 2 / 3; }
+    .income-nav-add { grid-area: 2 / 4 / 3 / 6; }
+
+    .income-nav-form .form-select,
+    .income-nav-form .btn,
+    .income-nav-add {
+        min-height: 40px;
+    }
+
+    /* Each entry becomes two lines: source and amount, then category, date and actions */
+    .income-table,
+    .income-table thead,
+    .income-table tbody,
+    .income-table th,
+    .income-table td {
+        display: block;
+    }
+
+    .income-table thead th:not(.income-cell-check) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+    }
+
+    .income-table thead tr {
+        display: block;
+        position: relative;
+        border-bottom: 1px solid var(--bs-border-color);
+    }
+
+    .income-table thead .income-cell-check {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.75rem !important;
+        border: 0;
+    }
+
+    .income-table .form-check-input {
+        width: 1.5rem;
+        height: 1.5rem;
+        margin: 0;
+    }
+
+    .income-select-all {
+        display: inline;
+        margin: 0;
+        font-size: 0.875rem;
+        font-weight: 500;
+    }
+
+    .income-table tbody tr {
+        display: grid;
+        grid-template-columns: 1.5rem auto minmax(0, 1fr) auto;
+        grid-template-areas:
+            "check source source amount"
+            "check category date actions";
+        align-items: center;
+        column-gap: 0.5rem;
+        padding: 0.6rem 0.75rem 0.25rem;
+        border-bottom: 1px solid var(--bs-border-color);
+    }
+
+    .income-table tbody tr.income-row-readonly {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas:
+            "source source amount"
+            "category date actions";
+        padding-bottom: 0.6rem;
+    }
+
+    .income-table tbody td {
+        padding: 0 !important;
+        border: 0;
+    }
+
+    .income-cell-source { grid-area: source; overflow-wrap: anywhere; }
+    .income-cell-category { grid-area: category; }
+    .income-cell-date { grid-area: date; }
+    .income-cell-amount { grid-area: amount; text-align: right; }
+    .income-cell-actions { grid-area: actions; }
+    .income-table tbody .income-cell-check { grid-area: check; align-self: start; }
+
+    .income-cell-category .badge {
+        padding: 0.3rem 0.5rem !important;
+        font-size: 0.7rem;
+    }
+
+    .income-cell-date {
+        font-size: 0.75rem;
+        white-space: nowrap;
+    }
+
+    /* Bulk bar spans the screen and wraps instead of running off the side */
+    .income-bulk-bar {
+        left: 0.75rem !important;
+        right: 0.75rem;
+        min-width: 0;
+        margin-bottom: calc(0.75rem + env(safe-area-inset-bottom)) !important;
+        border-radius: 16px;
+        transform: none !important;
+    }
+}

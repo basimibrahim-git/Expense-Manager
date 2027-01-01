@@ -14,6 +14,12 @@ Bootstrap::init();
 SecurityHelper::requireRole(['root_admin']);
 
 // Fetch System Metrics
+$error = "";
+$tenantCount = 0;
+$userCount = 0;
+$expenseTotal = 0;
+$recentTenants = [];
+$recentActivity = [];
 try {
     $tenantCount = $pdo->query("SELECT COUNT(*) FROM tenants")->fetchColumn();
     $userCount = $pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
@@ -35,45 +41,39 @@ try {
     ")->fetchAll();
 
 } catch (PDOException $e) {
+    error_log("Admin metrics failed: " . $e->getMessage());
     $error = "System Error: Unable to fetch system metrics.";
-    $recentActivity = [];
 }
 
-// Custom header for admin with adjusted paths
+$page_title = 'Root Admin';
+Layout::header();
+Layout::sidebar();
 ?>
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Root Admin | ExpenseMngr</title>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="../assets/css/style.css">
     <style>
         .admin-stat-card {
-            background: rgba(255, 255, 255, 0.9);
+            background: var(--glass-bg);
             border-radius: 15px;
             padding: 20px;
             border-left: 5px solid var(--primary-color);
         }
     </style>
-</head>
-
-<body>
-    <?php Layout::sidebar(); ?>
 
     <div class="container-fluid py-4">
-        <div class="d-flex justify-content-between align-items-center mb-4">
+        <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-4">
             <div>
-                <h2 class="fw-bold mb-0 text-danger"><i class="fa-solid fa-gauge-high me-2"></i>Root Command Center</h2>
+                <h1 class="h3 fw-bold mb-1">Root Command Center</h1>
                 <p class="text-muted">Global system overview and tenant management</p>
             </div>
             <div class="badge bg-danger p-2 px-3 rounded-pill shadow-sm">
                 <i class="fa-solid fa-shield-halved me-1"></i> Root Access Enabled
             </div>
         </div>
+
+        <?php if ($error): ?>
+            <div class="alert alert-danger shadow-sm border-0" role="alert">
+                <i class="fa-solid fa-circle-exclamation me-2"></i><?php echo Html::e($error); ?>
+            </div>
+        <?php endif; ?>
 
         <div class="row g-4 mb-5">
             <div class="col-md-4">
@@ -95,14 +95,14 @@ try {
             <div class="col-md-4">
                 <div class="admin-stat-card shadow-sm" style="border-left-color: #f1c40f;">
                     <div class="text-muted small fw-bold text-uppercase mb-1">Global Volume (AED)</div>
-                    <div class="h3 fw-bold mb-0">
+                    <div class="h3 fw-bold mb-0 blur-sensitive">
                         <?php echo number_format($expenseTotal, 2); ?>
                     </div>
                 </div>
             </div>
         </div>
 
-        <div class="row">
+        <div class="row g-4">
             <div class="col-lg-8">
                 <div class="glass-panel p-4 h-100">
                     <div class="d-flex justify-content-between align-items-center mb-4">
@@ -130,7 +130,7 @@ try {
                                             </small></td>
                                         <td class="text-end">
                                             <a href="manage_tenants.php?view_members=<?php echo (int) $tenant['id']; ?>"
-                                                class="btn btn-light btn-sm rounded-pill">Manage</a>
+                                                class="btn btn-outline-secondary btn-sm rounded-pill" aria-label="<?php echo Html::e('Manage ' . $tenant['family_name']); ?>">Manage</a>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>
@@ -179,9 +179,9 @@ try {
                             <thead class="bg-light">
                                 <tr>
                                     <th>Date / Time</th>
-                                    <th>Family</th>
-                                    <th>User</th>
-                                    <th>Action</th>
+                                    <th class="d-none d-md-table-cell">Family</th>
+                                    <th class="d-none d-md-table-cell">User</th>
+                                    <th class="d-none d-md-table-cell">Action</th>
                                     <th>Details</th>
                                 </tr>
                             </thead>
@@ -193,7 +193,7 @@ try {
                                         if (str_contains($entry['action'], 'delete'))                                       $badge_class = 'bg-danger';
                                         elseif (str_contains($entry['action'], 'add') || str_contains($entry['action'], 'create')) $badge_class = 'bg-success';
                                         elseif (str_contains($entry['action'], 'login'))                                    $badge_class = 'bg-primary';
-                                        elseif (str_contains($entry['action'], 'update') || str_contains($entry['action'], 'edit')) $badge_class = 'bg-warning text-dark';
+                                        elseif (str_contains($entry['action'], 'update') || str_contains($entry['action'], 'edit')) $badge_class = 'text-bg-warning';
                                         $context_short = mb_strlen($entry['context'] ?? '') > 80
                                             ? mb_substr($entry['context'], 0, 80) . '…'
                                             : ($entry['context'] ?? '—');
@@ -204,21 +204,26 @@ try {
                                                 <?php echo htmlspecialchars(date('d M Y, H:i', strtotime($entry['created_at']))); ?>
                                             </small>
                                         </td>
-                                        <td>
+                                        <td class="d-none d-md-table-cell">
                                             <small class="fw-bold">
                                                 <?php echo htmlspecialchars($entry['tenant_name'] ?? '—'); ?>
                                             </small>
                                         </td>
-                                        <td>
+                                        <td class="d-none d-md-table-cell">
                                             <small><?php echo htmlspecialchars($entry['user_name'] ?? 'Unknown'); ?></small>
                                         </td>
-                                        <td>
+                                        <td class="d-none d-md-table-cell">
                                             <span class="badge <?php echo $badge_class; ?> rounded-pill px-2">
                                                 <?php echo htmlspecialchars($action_label); ?>
                                             </span>
                                         </td>
-                                        <td class="text-muted small">
-                                            <?php echo htmlspecialchars($context_short); ?>
+                                        <td class="text-muted small text-break">
+                                            <div class="d-md-none mb-1">
+                                                <span class="badge <?php echo $badge_class; ?> rounded-pill px-2"><?php echo Html::e($action_label); ?></span>
+                                                <?php echo Html::e(($entry['user_name'] ?? 'Unknown') . ' · ' . ($entry['tenant_name'] ?? '—')); ?>
+                                            </div>
+                                            <?php // Details can contain amounts, so privacy mode hides them ?>
+                                            <span class="blur-sensitive"><?php echo htmlspecialchars($context_short); ?></span>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>
@@ -232,6 +237,3 @@ try {
     </div><!-- /.container-fluid -->
 
     <?php Layout::footer(); // loads the Bootstrap JS bundle + app.js ?>
-</body>
-
-</html>

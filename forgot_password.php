@@ -8,6 +8,7 @@ use App\Helpers\MailHelper;
 use App\Helpers\Notifier;
 use App\Helpers\PasswordResetHelper;
 use App\Helpers\SecurityHelper;
+use App\Helpers\UserStatus;
 
 Bootstrap::init();
 
@@ -29,20 +30,22 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
         $error = "Please enter a valid email address.";
     } else {
         try {
-            $stmt = $pdo->prepare("SELECT id, tenant_id, name, email FROM users WHERE email = ?");
+            // Revoked accounts are treated like unknown ones: no email, same response.
+            $stmt = $pdo->prepare("SELECT u.id, u.tenant_id, u.name, u.email FROM users u WHERE u.email = ? AND "
+                . UserStatus::activeSql($pdo, 'u'));
             $stmt->execute([$email]);
             $user = $stmt->fetch();
 
             // A per-user limit hit is answered exactly like success (no account enumeration);
-            // only the per-IP limit is shown, and it does not depend on the account.
-            if (PasswordResetHelper::isRateLimited($pdo, null, $ip)) {
+            // only the per-IP limit is shown, and it counts every request, whether or not the account exists.
+            if (!PasswordResetHelper::registerRequest($pdo, $ip)) {
                 $error = "Too many reset requests. Please wait 15 minutes and try again.";
             } else {
                 $appUrlOk = Notifier::appUrl('reset_password.php') !== '';
                 if ($user && !$appUrlOk) {
                     error_log("Password reset skipped: APP_URL is not configured");
                 }
-                if ($user && $appUrlOk && !PasswordResetHelper::isRateLimited($pdo, (int) $user['id'], $ip)) {
+                if ($user && $appUrlOk && !PasswordResetHelper::isUserLimited($pdo, (int) $user['id'])) {
                     $token = PasswordResetHelper::create($pdo, (int) $user['id'], $ip);
                     $link = PasswordResetHelper::url($token);
 

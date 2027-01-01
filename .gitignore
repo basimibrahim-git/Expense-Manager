@@ -58,3 +58,29 @@ scratch_*.php
 
 # Local deploy packages
 deploy/
+
+# Database dumps in other places or compressed (migrations/*.sql stay tracked)
+*.sql.gz
+*.sql.zip
+*.dump
+
+# Backups and exports (contain real financial data)
+*.zip
+*.tar.gz
+*.7z
+*.rar
+backups/
+expense_backup_*
+/*.csv
+/data.json
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# PHP sessions and local cookie files
+sess_*
+sessions/
+cookies.txt

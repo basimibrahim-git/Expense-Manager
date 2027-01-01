@@ -92,7 +92,7 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
     ?>
 
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h1 class="h4 fw-bold mb-0">Incentive Tracker</h1>
+        <h1 class="h3 fw-bold mb-1">Incentive Tracker</h1>
         <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
             <button class="btn btn-sm btn-outline-primary rounded-pill px-3" data-onclick="showAddYear">
                 <i class="fa-solid fa-plus me-1"></i> Add Year
@@ -105,14 +105,14 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
             <?php
             $total = $year_totals[$y] ?? 0;
             $has_data = isset($year_totals[$y]);
-            $card_class = $has_data ? "border-primary border-2 bg-primary-subtle" : "border-0 shadow-sm bg-white";
+            $card_class = $has_data ? "border-primary border-2 bg-primary-subtle" : "border-0 shadow-sm";
             ?>
             <div class="col-6 col-md-4 col-lg-3">
-                <a href="?year=<?php echo $y; ?>" class="text-decoration-none text-dark">
-                    <div class="card h-100 p-4 text-center transform-hover <?php echo $card_class; ?>">
+                <a href="?year=<?php echo $y; ?>" class="text-decoration-none text-body">
+                    <div class="card h-100 p-3 p-md-4 text-center transform-hover <?php echo $card_class; ?>">
                         <h2 class="fw-bold mb-1"><?php echo $y; ?></h2>
                         <?php if ($has_data): ?>
-                            <div class="h5 fw-bold text-primary mb-0">AED <?php echo number_format($total, 2); ?></div>
+                            <div class="h5 fw-bold text-primary mb-0 blur-sensitive">AED <?php echo number_format($total, 2); ?></div>
                             <div class="small text-muted">Total Incentive</div>
                         <?php else: ?>
                             <div class="text-muted small opacity-50">- No Data -</div>
@@ -127,7 +127,7 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
     <div id="addYearDiv" class="d-none mt-4 text-center glass-panel p-3 mw-400px mx-auto">
         <h6 class="fw-bold mb-2">Jump to Year</h6>
         <form class="d-flex gap-2 justify-content-center" method="GET">
-            <input type="number" name="year" class="form-control" placeholder="YYYY" min="2000" max="2100" required>
+            <input type="number" name="year" aria-label="Year" class="form-control" placeholder="YYYY" min="2000" max="2100" required>
             <button type="submit" class="btn btn-primary">Go</button>
         </form>
     </div>
@@ -188,24 +188,24 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
     $year_total = array_sum($monthly_totals);
     ?>
 
-    <div class="d-flex justify-content-between align-items-center mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
         <div class="d-flex align-items-center gap-3">
             <a href="company_tracker.php" class="btn btn-outline-secondary btn-sm shadow-sm">
                 <i class="fa-solid fa-arrow-left"></i> Back
             </a>
             <div>
-                <h1 class="h4 fw-bold mb-0">Tracker <?php echo $year; ?></h1>
-                <div class="small text-muted fw-bold text-success">Total: AED <?php echo number_format($year_total, 2); ?>
+                <h1 class="h3 fw-bold mb-1">Tracker <?php echo $year; ?></h1>
+                <div class="small fw-bold text-success">Total: <span class="blur-sensitive">AED <?php echo number_format($year_total, 2); ?></span>
                 </div>
             </div>
         </div>
 
         <!-- Year Nav -->
         <div class="btn-group btn-group-sm">
-            <a href="?year=<?php echo $year - 1; ?>" class="btn btn-outline-secondary"><i
+            <a href="?year=<?php echo $year - 1; ?>" class="btn btn-outline-secondary px-3 py-2" aria-label="Previous year, <?php echo $year - 1; ?>"><i
                     class="fa-solid fa-chevron-left"></i></a>
-            <button type="button" class="btn btn-light fw-bold px-3"><?php echo $year; ?></button>
-            <a href="?year=<?php echo $year + 1; ?>" class="btn btn-outline-secondary"><i
+            <span class="btn btn-outline-secondary fw-bold px-3 py-2 disabled" style="opacity: 1;"><?php echo $year; ?></span>
+            <a href="?year=<?php echo $year + 1; ?>" class="btn btn-outline-secondary px-3 py-2" aria-label="Next year, <?php echo $year + 1; ?>"><i
                     class="fa-solid fa-chevron-right"></i></a>
         </div>
     </div>
@@ -218,18 +218,18 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
             // Better logic: check if $monthly_data[$num] has entries.
             $has_entries = !empty($monthly_data[$num]);
 
-            $bg_class = $has_entries ? "bg-success-subtle text-success-emphasis" : "bg-white text-muted";
+            $bg_class = $has_entries ? "bg-success-subtle text-success-emphasis" : "text-muted";
             $border_class = $has_entries ? "border-success border-2" : "border-0 shadow-sm";
             ?>
             <div class="col-6 col-md-3 col-lg-2">
                 <button type="button" data-onclick="openManageModal" data-args="<?php echo Html::args($num, $name); ?>"
                     class="card h-100 p-2 text-center cursor-pointer w-100 <?php echo $bg_class . ' ' . $border_class; ?>"
-                    style="cursor: pointer; transition: transform 0.1s; border: none; text-align: inherit; background: none;">
+                    style="cursor: pointer; transition: transform 0.1s;">
                     <div class="text-uppercase fw-bold small opacity-75 mb-1"><?php echo $name; ?></div>
                     <?php if ($has_entries): ?>
-                        <div class="fw-bold h6 mb-0">AED <?php echo number_format($total, 2); ?></div>
+                        <div class="fw-bold h6 mb-0 blur-sensitive">AED <?php echo number_format($total, 2); ?></div>
                     <?php else: ?>
-                        <div class="small py-1 opacity-50"><i class="fa-solid fa-plus"></i></div>
+                        <div class="small py-1 opacity-50"><?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?><i class="fa-solid fa-plus" aria-hidden="true"></i><span class="visually-hidden">Add amount</span><?php else: ?>-<?php endif; ?></div>
                     <?php endif; ?>
                 </button>
             </div>
@@ -237,15 +237,15 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
     </div>
 
     <!-- Manage Modal -->
-    <div class="modal fade" id="manageModal" tabindex="-1">
+    <div class="modal fade" id="manageModal" tabindex="-1" aria-labelledby="manageModalLabel">
         <div class="modal-dialog modal-dialog-centered modal-sm">
             <div class="modal-content glass-panel border-0">
                 <div class="modal-header border-0 pb-0 justify-content-center position-relative">
                     <button type="button" class="btn-close position-absolute top-0 end-0 m-3"
-                        data-bs-dismiss="modal"></button>
+                        data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body text-center pt-0">
-                    <h5 class="fw-bold mb-3">Manage <span id="modalMonthName"></span></h5>
+                    <h5 class="fw-bold mb-3" id="manageModalLabel">Manage <span id="modalMonthName"></span></h5>
 
                     <!-- Existing List -->
                     <div id="existingList" class="mb-3"></div>
@@ -276,15 +276,16 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
         </div>
     </div>
 
+    <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
     <!-- Delete Confirmation Modal (Stacked on top) -->
-    <div class="modal fade" id="deleteConfirmModal" tabindex="-1" style="z-index: 1060;">
+    <div class="modal fade" id="deleteConfirmModal" tabindex="-1" aria-labelledby="deleteConfirmModalLabel" style="z-index: 1060;">
         <div class="modal-dialog modal-dialog-centered modal-sm">
             <div class="modal-content glass-panel border-0">
                 <div class="modal-body text-center p-4">
                     <div class="mb-3 text-danger opacity-75">
                         <i class="fa-solid fa-trash-can fa-3x"></i>
                     </div>
-                    <h5 class="fw-bold mb-2">Delete Entry?</h5>
+                    <h5 class="fw-bold mb-2" id="deleteConfirmModalLabel">Delete Entry?</h5>
                     <p id="deleteEntryMsg" class="text-muted small mb-4">This action cannot be undone.</p>
                     <form method="POST">
                         <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
@@ -300,6 +301,7 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
             </div>
         </div>
     </div>
+    <?php endif; ?>
 
     <script nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>">
         // Pass PHP data to JS
@@ -310,9 +312,11 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
         let deleteModalInstance = null;
 
         function openManageModal(monthNum, monthName) {
-            document.getElementById('modalMonthNum').value = monthNum;
             document.getElementById('modalMonthName').innerText = monthName;
-            document.getElementById('amountInput').value = ''; // Clear add input
+            if (canEdit) { // the add form is not on the page for read-only members
+                document.getElementById('modalMonthNum').value = monthNum;
+                document.getElementById('amountInput').value = ''; // Clear add input
+            }
 
             // Render Existing Items
             const container = document.getElementById('existingList');
@@ -340,19 +344,21 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
                             el('input', { type: 'hidden', name: 'year', value: String(currentYear) }),
                             el('div', { 'class': 'input-group input-group-sm' }, [
                                 el('span', { 'class': 'input-group-text bg-light border-0' }, ['AED']),
-                                el('input', { type: 'number', step: '0.01', name: 'amount', value: String(item.amount), 'class': 'form-control fw-bold border-0 bg-light', 'data-autosubmit': '' })
+                                el('input', { type: 'number', step: '0.01', name: 'amount', value: String(item.amount), 'class': 'form-control fw-bold border-0 bg-light blur-sensitive', 'data-autosubmit': '', 'aria-label': 'Amount in AED, ' + monthName })
                             ])
                         ]);
                         const delBtn = el('button', {
                             type: 'button',
-                            'class': 'btn btn-outline-danger btn-sm border-0',
+                            'class': 'btn btn-icon btn-outline-danger border-0',
+                            title: 'Delete',
+                            'aria-label': 'Delete ' + monthName + ' entry',
                             'data-onclick': 'confirmDelete',
                             'data-args': JSON.stringify([item.id, String(item.amount)])
                         }, [el('i', { 'class': 'fa-solid fa-trash' })]);
                         div.appendChild(form);
                         div.appendChild(delBtn);
                     } else {
-                        div.appendChild(el('div', { 'class': 'flex-grow-1 p-2 bg-light rounded text-start fw-bold' }, [
+                        div.appendChild(el('div', { 'class': 'flex-grow-1 p-2 bg-light rounded text-start fw-bold blur-sensitive' }, [
                             'AED ' + parseFloat(item.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
                         ]));
                     }
@@ -367,7 +373,10 @@ $selected_year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options'
 
         function confirmDelete(id, amount) {
             document.getElementById('deleteId').value = id;
-            document.getElementById('deleteEntryMsg').innerText = `Are you sure you want to delete this incentive of AED ${amount}?`;
+            const amountText = document.createElement('span');
+            amountText.className = 'blur-sensitive';
+            amountText.textContent = `AED ${amount}`;
+            document.getElementById('deleteEntryMsg').replaceChildren('Are you sure you want to delete this incentive of ', amountText, '?');
             bootstrap.Modal.getOrCreateInstance(document.getElementById('deleteConfirmModal')).show();
         }
     </script>

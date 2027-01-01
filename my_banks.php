@@ -74,6 +74,9 @@ Layout::sidebar();
                 <a href="bank_balances.php" class="btn btn-outline-primary rounded-pill px-4 shadow-sm hover-lift">
                     <i class="fa-solid fa-chart-line me-1"></i> Net Worth Map
                 </a>
+                <a href="transfers.php" class="btn btn-outline-primary rounded-pill px-4 shadow-sm hover-lift">
+                    <i class="fa-solid fa-right-left me-1"></i> Transfers
+                </a>
                 <?php if ($can_edit): ?>
                     <a href="add_bank.php" class="btn btn-primary rounded-pill px-4 shadow-sm hover-lift">
                         <i class="fa-solid fa-plus me-1"></i> Add Account
@@ -100,7 +103,10 @@ Layout::sidebar();
         <?php else: ?>
             <?php foreach ($banks as $bank): ?>
                 <?php 
-                $bank_color = $bank['color'] ?? BANK_DEFAULT_COLOR; 
+                $bank_color = adjustBrightness($bank['color'] ?? BANK_DEFAULT_COLOR, 0); // 0: only normalises it to #rrggbb 
+                while (whiteContrast($bank_color) < 5.5) {
+                    $bank_color = adjustBrightness($bank_color, -12); // keep the white text readable on light bank colours
+                }
                 // Generate a rich dark/metallic gradient based on bank theme color
                 $gradient = "linear-gradient(135deg, " . $bank_color . ", " . adjustBrightness($bank_color, -40) . ")";
                 ?>
@@ -121,7 +127,7 @@ Layout::sidebar();
                                 </div>
                                 <div>
                                     <h5 class="fw-bold mb-0 text-white"><?php echo Html::e($bank['bank_name']); ?></h5>
-                                    <small class="text-white-50"><?php echo Html::e($bank['account_number'] ? '•••• ' . substr($bank['account_number'], -4) : ($bank['account_type'] ?: 'Current') . ' Account'); ?></small>
+                                    <small class="text-white"><?php echo Html::e($bank['account_number'] ? '•••• ' . substr($bank['account_number'], -4) : ($bank['account_type'] ?: 'Current') . ' Account'); ?></small>
                                     <?php if (array_key_exists((int) $bank['id'], $lean_synced)): ?>
                                         <?php $synced_at = $lean_synced[(int) $bank['id']]; ?>
                                         <div><a href="lean_accounts.php" class="badge rounded-pill bg-white bg-opacity-25 text-white text-decoration-none mt-1" title="Balance synced automatically through open banking">
@@ -132,7 +138,7 @@ Layout::sidebar();
                             </div>
                             <?php if ($can_edit): ?>
                             <div class="dropdown">
-                                <button class="btn btn-link text-white text-opacity-75 p-0 hover-lift" data-bs-toggle="dropdown" style="box-shadow: none;">
+                                <button class="btn btn-link text-white text-opacity-75 p-0 btn-icon" data-bs-toggle="dropdown" aria-expanded="false" aria-label="<?php echo Html::e('Options for ' . $bank['bank_name']); ?>" style="box-shadow: none;">
                                     <i class="fa-solid fa-ellipsis-vertical fa-lg"></i>
                                 </button>
                                 <ul class="dropdown-menu dropdown-menu-end border-0 shadow-lg" style="border-radius: 12px;">
@@ -154,9 +160,9 @@ Layout::sidebar();
 
                         <!-- Card Body (Balance) -->
                         <div class="mt-auto position-relative" style="z-index: 2;">
-                            <span class="text-white-50 small text-uppercase tracking-wider">Current Balance</span>
+                            <span class="text-white small text-uppercase tracking-wider">Current Balance</span>
                             <h3 class="fw-bold text-white mb-2 mt-1">
-                                <small class="text-white-50" style="font-size: 0.6em"><?php echo Html::e($bank['currency'] ?: 'AED'); ?></small> 
+                                <small class="text-white" style="font-size: 0.6em"><?php echo Html::e($bank['currency'] ?: 'AED'); ?></small> 
                                 <span class="blur-sensitive"><?php echo number_format((float) $bank['current_balance'], 2); ?></span>
                             </h3>
                             <div class="d-flex justify-content-between align-items-center mt-3 pt-2 border-top border-white border-opacity-15">
@@ -200,6 +206,16 @@ Layout::sidebar();
 /**
  * Helper to adjust hex color brightness for secondary gradients
  */
+/** Contrast ratio (WCAG) of white text on a #rrggbb colour. */
+function whiteContrast(string $hex): float
+{
+    $channels = array_map(function (string $part): float {
+        $v = hexdec($part) / 255;
+        return $v <= 0.03928 ? $v / 12.92 : (($v + 0.055) / 1.055) ** 2.4;
+    }, str_split(ltrim($hex, '#'), 2));
+    return 1.05 / (0.2126 * $channels[0] + 0.7152 * $channels[1] + 0.0722 * $channels[2] + 0.05);
+}
+
 function adjustBrightness($hex, $steps) {
     // Steps range from -255 to 255
     $steps = max(-255, min(255, $steps));
@@ -233,7 +249,7 @@ function adjustBrightness($hex, $steps) {
         strong.textContent = name;
         const note = document.createElement('span');
         note.className = 'text-muted small';
-        note.textContent = 'Historical snapshots will be preserved, but the account will be hidden.';
+        note.textContent = 'All of its balance snapshots will be permanently deleted. Income, expenses, card payments and transfers are kept, but no longer linked to this bank.';
         box.replaceChildren('Are you sure you want to remove ', strong, '?', document.createElement('br'), note);
         document.getElementById('deleteId').value = id;
         new bootstrap.Modal(document.getElementById('deleteConfirmModal')).show();

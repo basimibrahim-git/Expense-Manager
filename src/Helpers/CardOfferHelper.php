@@ -85,11 +85,7 @@ class CardOfferHelper
         }
         $path = '/';
         if (isset($parsed['path']) && strlen($parsed['path']) > 0) {
-            // Allow only alphanumeric, dash, underscore, dot, forward slash
-            $sanitized_path = preg_replace('/[^a-zA-Z0-9\-_\.\/]/', '', $parsed['path']);
-            if (strlen($sanitized_path) > 0) {
-                $path = '/' . ltrim($sanitized_path, '/');
-            }
+            $path = self::sanitizePath($parsed['path']);
         }
         $query = '';
         if (isset($parsed['query']) && strlen($parsed['query']) > 0) {
@@ -130,12 +126,33 @@ class CardOfferHelper
         $error = curl_error($ch);
         curl_close($ch);
 
-        if ($html === false || $httpCode >= 400) {
+        if ($html === false || $httpCode < 200 || $httpCode >= 300) {
             error_log("Fetch URL Error: $url - " . $error . " (HTTP $httpCode)");
-            return ['ok' => false, 'error' => 'Failed to load page content.'];
+            return ['ok' => false, 'error' => self::httpError($html === false ? 0 : (int) $httpCode)];
         }
 
         return ['ok' => true] + self::parse((string) $html);
+    }
+
+    /** User-facing message for a failed fetch (0 = no usable response). Redirects are never followed. */
+    private static function httpError(int $httpCode): string
+    {
+        if ($httpCode >= 300 && $httpCode < 400) {
+            return 'This page has moved. Open the link in your browser and paste the final address here.';
+        }
+        if ($httpCode === 403) {
+            return 'The bank website blocks automatic reading of this page.';
+        }
+        return 'Failed to load page content' . ($httpCode > 0 ? " (HTTP $httpCode)." : '.');
+    }
+
+    /**
+     * URL path limited to letters, digits, "-", "_", ".", "/" and valid %XX escapes; anything else
+     * is dropped.
+     */
+    private static function sanitizePath(string $path): string
+    {
+        return '/' . ltrim((string) preg_replace('/%(?![0-9A-Fa-f]{2})|[^a-zA-Z0-9\-_.\/%]/', '', $path), '/');
     }
 
     /**
@@ -186,7 +203,8 @@ class CardOfferHelper
     /**
      * Cashback percentages per category from free text, e.g. "5% cashback on dining" or
      * "Earn 3% back at supermarkets". A percentage only counts when its sentence talks about
-     * cashback/rewards and not about fees or interest. Highest rate per category wins.
+     * cashback/rewards and not about fees or interest; categories after "except"/"excluding" get
+     * no rate. Highest rate per category wins.
      *
      * @return array{rates: array<string, float>, offers: string[]}
      */
@@ -202,7 +220,7 @@ class CardOfferHelper
                 continue;
             }
             $lower = mb_strtolower($chunk);
-            if (!preg_match('/cash ?back|back on|rewards?|earn|savings? of|discount/u', $lower)
+            if (!preg_match('/cash ?back|back on|rewards?|\bearn/u', $lower)
                 || preg_match('/\b(fee|fees|interest|apr|profit rate|charge|charges|foreign|fx|late payment|processing)\b/u', $lower)) {
                 continue;
             }
@@ -218,6 +236,8 @@ class CardOfferHelper
                 // Words after this percentage, up to the next percentage
                 $end = isset($m[0][$i + 1]) ? $m[0][$i + 1][1] : strlen($chunk);
                 $after = mb_strtolower(substr($chunk, $offset, $end - $offset));
+                // Categories named as exceptions do not earn this rate
+                $after = preg_split('/\b(?:except|excluding|excludes|not including)\b/u', $after)[0] ?? '';
                 foreach (self::CATEGORY_WORDS as $category => $words) {
                     foreach ($words as $word) {
                         if (preg_match('/\b' . preg_quote($word, '/') . '/u', $after)) {
@@ -259,8 +279,12 @@ class CardOfferHelper
         $merged = array_merge($current, $page['rates']);
         $features = (string) ($card['features'] ?? '');
         if ($page['description'] !== '' || $page['offers']) {
-            $lines = array_filter(array_merge([$page['description']], $page['offers']));
-            $features = "✅ Synced from bank website " . date('d M Y') . ":\n" . implode("\n", array_unique($lines));
+            // One line each: a blank line marks the end of the synced block
+            $lines = array_map(
+                fn($line) => trim(preg_replace('/\s+/u', ' ', $line) ?? $line),
+                array_merge([$page['description']], $page['offers'])
+            );
+            $features = self::mergeFeatures($features, "✅ Synced from bank website " . date('d M Y') . ":\n" . implode("\n", array_unique(array_filter($lines))));
         }
 
         $changed = $merged != $current || $features !== (string) ($card['features'] ?? '');
@@ -269,6 +293,28 @@ class CardOfferHelper
             $stmt->execute([json_encode((object) $merged), $features, (int) $card['id'], $tenantId]);
         }
         return ['ok' => true, 'rates' => $page['rates'], 'changed' => $changed];
+    }
+
+    /**
+     * Put the synced $block into a card's features text and keep everything the user wrote.
+     * An earlier synced block (its "✅ …" heading line up to the next blank line) is replaced in
+     * place, further ones are removed; without one the block is added at the end.
+     */
+    public static function mergeFeatures(string $existing, string $block): string
+    {
+        $existing = str_replace(["\r\n", "\r"], "\n", $existing);
+        $count = 0;
+        $merged = preg_replace_callback(
+            '/^[ \t]*✅ (?:Synced from bank website|VERIFIED LIVE DATA)[^\n]*(?:\n[ \t]*[^\s][^\n]*)*/mu',
+            function () use ($block, &$count): string {
+                return ++$count === 1 ? $block : '';
+            },
+            $existing
+        ) ?? $existing;
+        if ($count === 0) {
+            return trim($existing) === '' ? $block : rtrim($existing) . "\n\n" . $block;
+        }
+        return $count > 1 ? rtrim(preg_replace('/\n{3,}/', "\n\n", $merged)) : $merged;
     }
 
     /** When the card page was last fetched (Y-m-d H:i:s), or null. */

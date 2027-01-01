@@ -1,206 +1,101 @@
-<!-- Sidebar -->
-<nav class="sidebar">
+<?php
+$role    = $_SESSION['role'] ?? '';
+$is_root = $role === 'root_admin';
+$is_mgmt = $is_root || $role === 'family_admin'; // role check of every page in the Administration group
+
+// Groups of the side menu. Link: [page, icon, label, pages that also mark it active].
+// A link is left out while its page does not exist.
+$menu = [
+    'Daily' => [
+        ['dashboard.php', 'fa-house', 'Dashboard'],
+        ['expenses.php', 'fa-receipt', 'Expenses', ['add_expense.php', 'edit_expense.php', 'monthly_expenses.php']],
+        ['income.php', 'fa-sack-dollar', 'Income', ['add_income.php', 'edit_income.php', 'monthly_income.php']],
+        ['search.php', 'fa-magnifying-glass', 'Search'],
+        ['expense_presets.php', 'fa-bookmark', 'Saved Spends'],
+        ['calendar.php', 'fa-calendar-days', 'Calendar'],
+        ['reminders.php', 'fa-bell', 'Reminders'],
+    ],
+    'Accounts' => [
+        ['my_cards.php', 'fa-credit-card', 'My Cards', ['add_card.php', 'edit_card.php', 'view_card.php', 'pay_card.php']],
+        ['my_banks.php', 'fa-building-columns', 'My Banks', ['add_bank.php', 'edit_bank.php']],
+        ['bank_balances.php', 'fa-coins', 'Bank Balances', ['add_balance.php', 'monthly_balances.php']],
+        ['transfers.php', 'fa-right-left', 'Transfers'],
+        ['installments.php', 'fa-file-invoice-dollar', 'Loans & Instalments'],
+        ['lean_accounts.php', 'fa-link', 'Open Banking', ['lean_transactions.php', 'lean_connect.php']],
+        ['net_worth.php', 'fa-scale-balanced', 'Net Worth'],
+    ],
+    'Planning' => [
+        ['budget.php', 'fa-chart-pie', 'Budget', ['manage_budgets.php']],
+        ['goals.php', 'fa-bullseye', 'Goals'],
+        ['subscriptions.php', 'fa-repeat', 'Subscriptions'],
+        ['family_split.php', 'fa-people-arrows', 'Family Split'],
+        ['reports_advanced.php', 'fa-chart-column', 'Advanced Reports'],
+    ],
+    'Trackers' => [
+        ['company_tracker.php', 'fa-briefcase', 'Incentive Tracker', ['monthly_incentives.php']],
+        ['zakath_tracker.php', 'fa-hand-holding-heart', 'Zakath Tracker', ['zakath_calculator.php', 'zakath_settings.php']],
+        ['interest_tracker.php', 'fa-percent', 'Interest Tracker', ['monthly_interest.php']],
+        ['sadaqa_tracker.php', 'fa-heart', 'Sadaqa Tracker', ['monthly_sadaqa.php']],
+        ['lending_tracker.php', 'fa-handshake', 'Money Lending'],
+        ['travel_planner.php', 'fa-plane', 'Travel Planner'],
+    ],
+    'Settings' => [
+        ['notifications.php', 'fa-mobile-screen', 'Phone Notifications'],
+        ['audit_log.php', 'fa-clipboard-list', $is_mgmt || $role === 'admin' ? 'Activity Log' : 'My Activity'],
+    ],
+];
+if ($is_mgmt) {
+    $menu['Settings'][] = ['backup.php', 'fa-box-archive', 'Backup'];
+    $menu['Administration'] = [
+        ['family_management.php', 'fa-users-gear', 'Family Settings'],
+        ['security_audit.php', 'fa-shield-halved', 'Security Audit'],
+    ];
+}
+if ($is_root) {
+    array_push(
+        $menu['Administration'],
+        ['admin/index.php', 'fa-gauge', 'Root Dashboard'],
+        ['admin/manage_tenants.php', 'fa-building-user', 'Manage Tenants'],
+        ['error_logs.php', 'fa-bug', 'Error Logs']
+    );
+}
+$open_groups = ['Daily', 'Accounts']; // the others open when they hold the current page
+?>
+<!-- Side menu -->
+<nav class="sidebar" id="appSidebar" aria-label="Main menu" tabindex="-1">
     <div class="brand-logo">
-        <i class="fa-solid fa-wallet"></i> ExpenseMngr
+        <i class="fa-solid fa-wallet" aria-hidden="true"></i> Expense Manager
     </div>
 
     <div class="sidebar-nav">
-        <a href="<?php echo BASE_URL; ?>dashboard.php"
-            class="nav-link <?php echo $current_page == 'dashboard.php' ? 'active' : ''; ?>">
-            <i class="fa-solid fa-house"></i> Dashboard
-        </a>
-        <a href="<?php echo BASE_URL; ?>my_cards.php"
-            class="nav-link <?php echo ($current_page == 'my_cards.php' || $current_page == 'add_card.php' || $current_page == 'edit_card.php' || $current_page == 'view_card.php') ? 'active' : ''; ?>">
-            <i class="fa-solid fa-credit-card"></i> My Cards
-        </a>
-
-        <a href="<?php echo BASE_URL; ?>expenses.php"
-            class="nav-link <?php echo ($current_page == 'expenses.php' || $current_page == 'add_expense.php' || $current_page == 'monthly_expenses.php') ? 'active' : ''; ?>">
-            <i class="fa-solid fa-receipt"></i> Expenses
-        </a>
-        <a href="<?php echo BASE_URL; ?>income.php"
-            class="nav-link <?php echo ($current_page == 'income.php' || $current_page == 'add_income.php' || $current_page == 'monthly_income.php') ? 'active' : ''; ?>">
-            <i class="fa-solid fa-sack-dollar"></i> Income
-        </a>
-        <a href="<?php echo BASE_URL; ?>bank_balances.php"
-            class="nav-link <?php echo ($current_page == 'bank_balances.php' || $current_page == 'add_balance.php' || $current_page == 'monthly_balances.php') ? 'active' : ''; ?>">
-            <i class="fa-solid fa-building-columns"></i> My Banks
-        </a>
-        <a href="<?php echo BASE_URL; ?>lean_accounts.php"
-            class="nav-link <?php echo in_array($current_page, ['lean_accounts.php', 'lean_transactions.php', 'lean_connect.php'], true) ? 'active' : ''; ?>">
-            <i class="fa-solid fa-link"></i> Open Banking
-        </a>
-        <a href="<?php echo BASE_URL; ?>subscriptions.php"
-            class="nav-link <?php echo $current_page == 'subscriptions.php' ? 'active' : ''; ?>">
-            <i class="fa-solid fa-repeat"></i> Subscriptions
-        </a>
-        <a href="<?php echo BASE_URL; ?>budget.php"
-            class="nav-link <?php echo $current_page == 'budget.php' ? 'active' : ''; ?>">
-            <i class="fa-solid fa-chart-pie"></i> Budget
-        </a>
-        <a href="<?php echo BASE_URL; ?>goals.php"
-            class="nav-link <?php echo $current_page == 'goals.php' ? 'active' : ''; ?>">
-            <i class="fa-solid fa-bullseye"></i> Goals
-        </a>
-        <a href="<?php echo BASE_URL; ?>family_split.php"
-            class="nav-link <?php echo $current_page == 'family_split.php' ? 'active' : ''; ?>">
-            <i class="fa-solid fa-people-arrows"></i> Family Split
-        </a>
-        <a href="<?php echo BASE_URL; ?>net_worth.php"
-            class="nav-link <?php echo $current_page == 'net_worth.php' ? 'active' : ''; ?>">
-            <i class="fa-solid fa-scale-balanced"></i> Net Worth
-        </a>
-        <a href="<?php echo BASE_URL; ?>calendar.php"
-            class="nav-link <?php echo $current_page == 'calendar.php' ? 'active' : ''; ?>">
-            <i class="fa-solid fa-calendar-days"></i> My Calendar
-        </a>
-
-        <!-- Tools & Analysis Group -->
-        <?php
-        $tool_pages = ['expense_presets.php', 'reminders.php', 'search.php', 'reports_advanced.php'];
-        $is_tools_active = in_array($current_page, $tool_pages);
-        ?>
-        <button type="button"
-            class="nav-link w-100 text-start d-flex justify-content-between align-items-center <?php echo $is_tools_active ? '' : 'collapsed'; ?>"
-            data-bs-toggle="collapse" data-bs-target="#toolsMenu" aria-controls="toolsMenu"
-            aria-expanded="<?php echo $is_tools_active ? 'true' : 'false'; ?>" style="border:none;background:none;">
-            <span><i class="fa-solid fa-screwdriver-wrench"></i> Analysis & Tools</span>
-            <i class="fa-solid fa-chevron-down small"></i>
-        </button>
-        <div class="collapse <?php echo $is_tools_active ? 'show' : ''; ?>" id="toolsMenu">
-            <div class="ps-3 border-start ms-3 border-2 mb-2">
-                <a href="<?php echo BASE_URL; ?>expense_presets.php"
-                    class="nav-link py-1 <?php echo $current_page == 'expense_presets.php' ? $activeClass : 'text-muted'; ?>">
-                    Saved Spends
-                </a>
-                <a href="<?php echo BASE_URL; ?>reminders.php"
-                    class="nav-link py-1 <?php echo $current_page == 'reminders.php' ? $activeClass : 'text-muted'; ?>">
-                    Reminders
-                </a>
-                <a href="<?php echo BASE_URL; ?>search.php"
-                    class="nav-link py-1 <?php echo $current_page == 'search.php' ? $activeClass : 'text-muted'; ?>">
-                    Advanced Search
-                </a>
-                <a href="<?php echo BASE_URL; ?>reports_advanced.php"
-                    class="nav-link py-1 <?php echo $current_page == 'reports_advanced.php' ? $activeClass : 'text-muted'; ?>">
-                    Advanced Reports
-                </a>
-            </div>
-        </div>
-
-        <?php
-        $tracker_pages = [
-            'company_tracker.php',
-            'monthly_incentives.php',
-            'zakath_tracker.php',
-            'zakath_calculator.php',
-            'zakath_settings.php',
-            'interest_tracker.php',
-            'monthly_interest.php',
-            'sadaqa_tracker.php',
-            'monthly_sadaqa.php',
-            'lending_tracker.php',
-            'travel_planner.php'
-        ];
-        $is_tracker_active = in_array($current_page, $tracker_pages);
-        ?>
-        <button type="button"
-            class="nav-link w-100 text-start d-flex justify-content-between align-items-center <?php echo $is_tracker_active ? '' : 'collapsed'; ?>"
-            data-bs-toggle="collapse" data-bs-target="#trackersMenu" aria-controls="trackersMenu"
-            aria-expanded="<?php echo $is_tracker_active ? 'true' : 'false'; ?>" style="border:none;background:none;">
-            <span><i class="fa-solid fa-toolbox"></i> Special Trackers</span>
-            <i class="fa-solid fa-chevron-down small"></i>
-        </button>
-        <div class="collapse <?php echo $is_tracker_active ? 'show' : ''; ?>" id="trackersMenu">
-            <div class="ps-3 border-start ms-3 border-2 mb-2">
-                <a href="<?php echo BASE_URL; ?>company_tracker.php"
-                    class="nav-link py-1 <?php echo ($current_page == 'company_tracker.php' || $current_page == 'monthly_incentives.php') ? $activeClass : 'text-muted'; ?>">
-                    Incentive Tracker
-                </a>
-                <a href="<?php echo BASE_URL; ?>zakath_tracker.php"
-                    class="nav-link py-1 <?php echo ($current_page == 'zakath_tracker.php' || $current_page == 'zakath_calculator.php' || $current_page == 'zakath_settings.php') ? $activeClass : 'text-muted'; ?>">
-                    Zakath Tracker
-                </a>
-                <a href="<?php echo BASE_URL; ?>interest_tracker.php"
-                    class="nav-link py-1 <?php echo ($current_page == 'interest_tracker.php' || $current_page == 'monthly_interest.php') ? $activeClass : 'text-muted'; ?>">
-                    Interest Tracker
-                </a>
-                <a href="<?php echo BASE_URL; ?>sadaqa_tracker.php"
-                    class="nav-link py-1 <?php echo ($current_page == 'sadaqa_tracker.php' || $current_page == 'monthly_sadaqa.php') ? $activeClass : 'text-muted'; ?>">
-                    Sadaqa Tracker
-                </a>
-                <a href="<?php echo BASE_URL; ?>lending_tracker.php"
-                    class="nav-link py-1 <?php echo ($current_page == 'lending_tracker.php') ? $activeClass : 'text-muted'; ?>">
-                    Money Lending
-                </a>
-                <a href="<?php echo BASE_URL; ?>travel_planner.php"
-                    class="nav-link py-1 <?php echo ($current_page == 'travel_planner.php') ? $activeClass : 'text-muted'; ?>">
-                    Travel Planner
-                </a>
-            </div>
-        </div>
-
-        <!-- Activity Log -->
-        <a href="<?php echo BASE_URL; ?>audit_log.php"
-            class="nav-link <?php echo $current_page == 'audit_log.php' ? 'active' : ''; ?>">
-            <i class="fa-solid fa-clipboard-list"></i>
-            <?php echo in_array($_SESSION['role'] ?? '', ['admin', 'family_admin', 'root_admin']) ? 'Activity Log' : 'My Activity'; ?>
-        </a>
-
-        <!-- Management Group -->
-        <?php
-        $mgmt_pages = ['family_management.php', 'admin/index.php', 'admin/manage_tenants.php', 'security_audit.php', 'error_logs.php'];
-        $is_mgmt_active = false;
-        foreach ($mgmt_pages as $p) {
-            if (strpos($current_page, $p) !== false) {
-                $is_mgmt_active = true;
-                break;
+        <?php foreach ($menu as $group => $links):
+            $links = array_filter($links, fn($link) => file_exists(__DIR__ . '/../' . $link[0]));
+            $pages = [];
+            foreach ($links as $link) {
+                array_push($pages, $link[0], ...($link[3] ?? []));
             }
-        }
-        ?>
-        <button type="button"
-            class="nav-link w-100 text-start d-flex justify-content-between align-items-center <?php echo $is_mgmt_active ? '' : 'collapsed'; ?>"
-            data-bs-toggle="collapse" data-bs-target="#mgmtMenu" aria-controls="mgmtMenu"
-            aria-expanded="<?php echo $is_mgmt_active ? 'true' : 'false'; ?>" style="border:none;background:none;">
-            <span><i class="fa-solid fa-users-gear"></i> Administration</span>
-            <i class="fa-solid fa-chevron-down small"></i>
-        </button>
-        <div class="collapse <?php echo $is_mgmt_active ? 'show' : ''; ?>" id="mgmtMenu">
-            <div class="ps-3 border-start ms-3 border-2 mb-2">
-                <?php if (in_array($_SESSION['role'] ?? '', ['family_admin', 'root_admin'])): ?>
-                    <a href="<?php echo BASE_URL; ?>family_management.php"
-                        class="nav-link py-1 <?php echo ($current_page == 'family_management.php') ? $activeClass : 'text-muted'; ?>">
-                        Family Settings
+            $is_open  = in_array($group, $open_groups, true) || in_array($current_page, $pages, true);
+            $group_id = 'menu' . $group;
+            ?>
+            <button type="button" class="nav-link nav-group <?php echo $is_open ? '' : 'collapsed'; ?>"
+                data-bs-toggle="collapse" data-bs-target="#<?php echo $group_id; ?>" aria-controls="<?php echo $group_id; ?>"
+                aria-expanded="<?php echo $is_open ? 'true' : 'false'; ?>">
+                <?php echo $group; ?>
+                <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+            </button>
+            <div class="collapse <?php echo $is_open ? 'show' : ''; ?>" id="<?php echo $group_id; ?>">
+                <?php foreach ($links as $link):
+                    $is_active = $current_page === $link[0] || in_array($current_page, $link[3] ?? [], true);
+                    ?>
+                    <a href="<?php echo BASE_URL . $link[0]; ?>" class="nav-link <?php echo $is_active ? 'active' : ''; ?>"<?php echo $is_active ? ' aria-current="page"' : ''; ?>>
+                        <i class="fa-solid <?php echo $link[1]; ?>" aria-hidden="true"></i> <?php echo htmlspecialchars($link[2]); ?>
                     </a>
-                <?php endif; ?>
-
-                <?php if (($_SESSION['role'] ?? '') === 'root_admin'): ?>
-                    <a href="<?php echo BASE_URL; ?>admin/index.php"
-                        class="nav-link py-1 <?php echo (strpos($current_page, 'admin/index.php') !== false) ? $activeClass : 'text-muted'; ?>">
-                        Root Dashboard
-                    </a>
-                    <a href="<?php echo BASE_URL; ?>admin/manage_tenants.php"
-                        class="nav-link py-1 <?php echo (strpos($current_page, 'admin/manage_tenants.php') !== false) ? $activeClass : 'text-muted'; ?>">
-                        Manage Tenants
-                    </a>
-                <?php endif; ?>
-
-                <a href="<?php echo BASE_URL; ?>security_audit.php"
-                    class="nav-link py-1 <?php echo $current_page == 'security_audit.php' ? $activeClass : 'text-muted'; ?>">
-                    Security Audit
-                </a>
-
-                <?php if (in_array($_SESSION['role'] ?? '', ['family_admin', 'root_admin'])): ?>
-                    <a href="<?php echo BASE_URL; ?>error_logs.php"
-                        class="nav-link py-1 <?php echo $current_page == 'error_logs.php' ? $activeClass : 'text-muted'; ?>">
-                        Error Logs
-                    </a>
-                <?php endif; ?>
+                <?php endforeach; ?>
             </div>
-        </div>
+        <?php endforeach; ?>
     </div>
 
-    <div class="mt-auto px-3 pb-3">
+    <div class="mt-auto px-2 pt-3 pb-3">
         <a href="<?php echo BASE_URL; ?>profile.php"
             class="btn btn-outline-secondary w-100 border-0 text-start bg-light hover-shadow mb-2 <?php echo $current_page == 'profile.php' ? 'fw-bold' : ''; ?>">
             <i class="fa-solid fa-user-gear me-2"></i>
@@ -219,16 +114,17 @@
         </form>
 
         <div class="d-flex gap-2 mb-2">
-            <button id="themeToggleBtn" data-onclick="toggleTheme"
-                class="btn btn-outline-secondary flex-grow-1 border-0 text-start bg-light hover-shadow px-2"
-                title="Toggle Theme">
-                <i class="fa-solid fa-moon"></i> Dark Mode
+            <button type="button" id="themeToggleBtn" data-onclick="toggleTheme"
+                class="btn btn-outline-secondary flex-grow-1 border-0 text-start bg-light hover-shadow px-2 text-nowrap"
+                title="Switch between light and dark">
+                <i class="fa-solid fa-moon me-1" aria-hidden="true"></i> Dark Mode
             </button>
-            <button id="privacyBtn" data-onclick="togglePrivacy"
-                class="btn btn-outline-secondary flex-grow-1 border-0 text-start bg-light hover-shadow px-2"
-                title="Toggle Privacy">
-                <i class="fa-solid fa-eye"></i> Visible
+            <button type="button" id="privacyBtn" data-onclick="togglePrivacy" aria-pressed="false"
+                class="btn btn-outline-secondary flex-grow-1 border-0 text-start bg-light hover-shadow px-2 text-nowrap"
+                title="Hide amounts">
+                <i class="fa-solid fa-eye me-1" aria-hidden="true"></i> Visible
             </button>
+            <script nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>">syncDisplayButtons();</script>
         </div>
 
         <form method="POST" action="<?php echo BASE_URL; ?>logout.php" class="mt-2">
@@ -240,15 +136,15 @@
     </div>
 </nav>
 
-<button type="button" class="sidebar-overlay" data-onclick="toggleSidebar" aria-label="Close Sidebar"
-    style="border:none;background:transparent;"></button>
+<button type="button" class="sidebar-overlay" data-onclick="toggleSidebar" aria-label="Close menu" tabindex="-1"></button>
 
 <!-- Main Content Wrapper -->
 <main class="main-content">
     <!-- Top Bar -->
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <button class="btn btn-white shadow-sm mobile-toggle-btn border text-primary fw-bold" data-onclick="toggleSidebar">
-            <i class="fa-solid fa-bars me-2"></i> Menu
+        <button type="button" class="btn btn-white shadow-sm mobile-toggle-btn border text-primary fw-bold" id="menuButton"
+            data-onclick="toggleSidebar" aria-controls="appSidebar" aria-expanded="false">
+            <i class="fa-solid fa-bars me-2" aria-hidden="true"></i> Menu
         </button>
 
         <div class="ms-auto glass-panel px-3 py-2 border-0 shadow-sm">
@@ -275,11 +171,5 @@
         updateLiveClock();
     </script>
 
-    <script nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>">
-        function toggleSidebar() {
-            document.querySelector('.sidebar').classList.toggle('show');
-            document.querySelector('.sidebar-overlay').classList.toggle('show');
-        }
-    </script>
     <div class="container-fluid">
         <?php echo App\Helpers\Flash::render(); ?>

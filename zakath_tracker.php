@@ -64,8 +64,8 @@ $records = $stmt->fetchAll();
 // Pending row per due date (records are newest first), and none when that cycle is already Paid.
 $paid_dues = [];
 foreach ($records as $r) {
-    if ($r['status'] == 'Paid' && !empty($r['due_date'])) {
-        $paid_dues[$r['due_date']] = true;
+    if ($r['status'] == 'Paid') {
+        $paid_dues[$r['due_date'] ?: 'name:' . $r['cycle_name']] = true;
     }
 }
 $total_pending = 0;
@@ -74,12 +74,12 @@ foreach ($records as $r) {
     if ($r['status'] != 'Pending') {
         continue;
     }
-    if (!empty($r['due_date'])) {
-        if (isset($counted_dues[$r['due_date']]) || isset($paid_dues[$r['due_date']])) {
-            continue;
-        }
-        $counted_dues[$r['due_date']] = true;
+    // Without a due date (no hawl start set) the cycle name identifies the year
+    $due_key = $r['due_date'] ?: 'name:' . $r['cycle_name'];
+    if (isset($counted_dues[$due_key]) || isset($paid_dues[$due_key])) {
+        continue;
     }
+    $counted_dues[$due_key] = true;
     $total_pending += $r['total_zakath'];
 }
 ?>
@@ -120,7 +120,7 @@ foreach ($records as $r) {
         <div class="glass-panel-premium p-4 h-100">
             <h6 class="text-muted fw-bold text-uppercase small mb-2"><i class="fa-solid fa-moon me-1"></i> Next Zakath due</h6>
             <?php if ($z_hawl): ?>
-                <h3 class="fw-bold text-dark mb-1"><?php echo Html::e(date('M d, Y', strtotime($z_hawl['due']))); ?></h3>
+                <h3 class="fw-bold text-body mb-1"><?php echo Html::e(date('d M Y', strtotime($z_hawl['due']))); ?></h3>
                 <?php if ($z_hawl['due_hijri']): ?>
                     <div class="text-muted small"><?php echo Html::e($z_hawl['due_hijri']); ?></div>
                 <?php endif; ?>
@@ -130,11 +130,13 @@ foreach ($records as $r) {
                         <?php echo $dl === 0 ? 'Due today' : $dl . ' day' . ($dl === 1 ? '' : 's') . ' left'; ?>
                     </span>
                 </div>
-                <div class="text-muted small mt-2">Hawl started <?php echo Html::e(date('M d, Y', strtotime($z_hawl['start']))); ?> · Hijri year</div>
+                <div class="text-muted small mt-2">Hawl started <?php echo Html::e(date('d M Y', strtotime($z_hawl['start']))); ?> · Hijri year</div>
             <?php else: ?>
                 <h5 class="fw-bold text-muted mb-1">Not set</h5>
                 <p class="text-muted small mb-0">Set the date your wealth first reached the nisab to track due dates and get email reminders.</p>
-                <a href="zakath_settings.php" class="btn btn-sm btn-outline-primary rounded-pill px-3 mt-2">Set hawl date</a>
+                <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
+                    <a href="zakath_settings.php" class="btn btn-sm btn-outline-primary rounded-pill px-3 mt-2">Set hawl date</a>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>
@@ -142,7 +144,7 @@ foreach ($records as $r) {
         <div class="glass-panel-premium p-4 h-100">
             <h6 class="text-muted fw-bold text-uppercase small mb-2"><i class="fa-solid fa-scale-balanced me-1"></i> Nisab (<?php echo Html::e($z_nisab['basis']); ?>)</h6>
             <?php if ($z_nisab['value'] !== null): ?>
-                <h3 class="fw-bold text-dark mb-1"><small class="fs-6 text-muted">AED</small> <?php echo number_format($z_nisab['value'], 2); ?></h3>
+                <h3 class="fw-bold text-body mb-1"><small class="fs-6 text-muted">AED</small> <span class="blur-sensitive"><?php echo number_format($z_nisab['value'], 2); ?></span></h3>
                 <div class="text-muted small"><?php echo Html::e(number_format($z_nisab['grams'], 2) . ' g × AED ' . number_format($z_nisab['price_per_gram'], 4) . '/g — ' . $z_prices[$z_nisab['basis']]['source']); ?></div>
             <?php else: ?>
                 <h5 class="fw-bold text-danger mb-1">Price unavailable</h5>
@@ -167,7 +169,7 @@ foreach ($records as $r) {
                 <div class="text-muted small"><?php echo Html::e($z_cycle_calc['cycle_name']); ?> ·
                     <?php echo $z_cycle_calc['status'] === 'Paid' ? '<span class="text-success fw-bold">Paid</span>' : '<span class="text-warning fw-bold">Pending</span>'; ?></div>
             <?php else: ?>
-                <p class="text-muted small mb-1">No calculation saved for <?php echo $z_hawl ? 'the hawl ending ' . Html::e(date('M d, Y', strtotime($z_file_due))) : 'this cycle'; ?> yet.</p>
+                <p class="text-muted small mb-1">No calculation saved for <?php echo $z_hawl ? 'the hawl ending ' . Html::e(date('d M Y', strtotime($z_file_due))) : 'this cycle'; ?> yet.</p>
                 <div class="small">Estimated Zakath now: <span class="fw-bold blur-sensitive">AED <?php echo number_format($z_estimate['zakat'], 2); ?></span></div>
             <?php endif; ?>
             <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
@@ -181,7 +183,7 @@ foreach ($records as $r) {
 
 <!-- Pending collection display if present -->
 <?php if ($total_pending > 0): ?>
-    <div class="glass-panel-premium p-4 mb-4 d-flex justify-content-between align-items-center flex-wrap gap-3 border-start border-4 border-danger" style="border-left: 4px solid #f43f5e !important;">
+    <div class="glass-panel-premium p-4 mb-4 d-flex justify-content-between align-items-center flex-wrap gap-3 border-start border-4 border-danger" style="border-left: 4px solid var(--danger-color) !important;">
         <div>
             <h6 class="text-muted fw-bold text-uppercase small mb-1">Total Outstanding Zakath</h6>
             <p class="text-muted small mb-0">Remaining unpaid obligations across all active cycles</p>
@@ -201,22 +203,26 @@ foreach ($records as $r) {
         <div class="mb-3 text-muted opacity-25">
             <i class="fa-solid fa-hand-holding-heart fa-4x"></i>
         </div>
-        <h5 class="fw-bold text-dark mb-1">No Calculation Records</h5>
-        <p class="text-muted small mb-4">Start by running your first asset calculations for this cycle.</p>
-        <a href="zakath_calculator.php" class="btn btn-primary rounded-pill px-4 py-2 shadow-sm hover-lift">Calculate Now</a>
+        <h5 class="fw-bold text-body mb-1">No Calculation Records</h5>
+        <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
+            <p class="text-muted small mb-4">Start by running your first asset calculations for this cycle.</p>
+            <a href="zakath_calculator.php" class="btn btn-primary rounded-pill px-4 py-2 shadow-sm hover-lift">Calculate Now</a>
+        <?php else: ?>
+            <p class="text-muted small mb-0">No Zakath calculation has been saved yet.</p>
+        <?php endif; ?>
     </div>
 <?php else: ?>
     <div class="row g-4">
         <?php foreach ($records as $rec): ?>
             <div class="col-md-6 col-lg-4">
                 <div class="glass-panel-premium p-4 h-100 position-relative hover-lift d-flex flex-column" 
-                     style="border-left: 4px solid <?php echo $rec['status'] == 'Paid' ? '#10b981' : '#f59e0b'; ?> !important;">
+                     style="border-left: 4px solid <?php echo $rec['status'] == 'Paid' ? 'var(--success-color)' : 'var(--warning-color)'; ?> !important;">
                     <div class="d-flex justify-content-between align-items-start mb-3">
                         <div>
-                            <h5 class="fw-bold mb-1 text-dark"><?php echo Html::e($rec['cycle_name']); ?></h5>
-                            <small class="text-muted"><i class="fa-solid fa-calendar me-1"></i> <?php echo date('M d, Y', strtotime($rec['created_at'])); ?></small>
+                            <h5 class="fw-bold mb-1 text-body"><?php echo Html::e($rec['cycle_name']); ?></h5>
+                            <small class="text-muted"><i class="fa-solid fa-calendar me-1"></i> <?php echo date('d M Y', strtotime($rec['created_at'])); ?></small>
                             <?php if (!empty($rec['due_date'])): ?>
-                                <small class="text-muted d-block"><i class="fa-solid fa-moon me-1"></i> Hawl due <?php echo Html::e(date('M d, Y', strtotime($rec['due_date']))); ?></small>
+                                <small class="text-muted d-block"><i class="fa-solid fa-moon me-1"></i> Hawl due <?php echo Html::e(date('d M Y', strtotime($rec['due_date']))); ?></small>
                             <?php endif; ?>
                         </div>
                         <?php if ($rec['status'] == 'Paid'): ?>
@@ -233,7 +239,7 @@ foreach ($records as $r) {
                         </h3>
                         <small class="text-muted">
                             <?php if (isset($rec['nisab_value']) && $rec['nisab_value'] !== null): ?>
-                                Nisab (<?php echo Html::e($rec['nisab_basis'] ?? ''); ?>) AED <?php echo number_format((float) $rec['nisab_value'], 2); ?> ·
+                                Nisab (<?php echo Html::e($rec['nisab_basis'] ?? ''); ?>) AED <span class="blur-sensitive"><?php echo number_format((float) $rec['nisab_value'], 2); ?></span> ·
                                 <?php echo ((float) $rec['total_zakath'] > 0) ? '2.5% of net wealth' : 'below nisab'; ?>
                             <?php else: ?>
                                 Calculated obligation @ 2.5% of net wealth
@@ -242,22 +248,22 @@ foreach ($records as $r) {
                     </div>
 
                     <div class="small text-muted mb-4 flex-grow-1">
-                        <div class="d-flex justify-content-between py-2 border-bottom border-light">
+                        <div class="d-flex justify-content-between py-2 border-bottom">
                             <span>Cash & Bank balances</span>
-                            <span class="fw-bold text-dark blur-sensitive">AED <?php echo number_format($rec['cash_balance'], 2); ?></span>
+                            <span class="fw-bold text-body blur-sensitive">AED <?php echo number_format($rec['cash_balance'], 2); ?></span>
                         </div>
-                        <div class="d-flex justify-content-between py-2 border-bottom border-light">
+                        <div class="d-flex justify-content-between py-2 border-bottom">
                             <span>Gold & Silver</span>
-                            <span class="fw-bold text-dark blur-sensitive">AED <?php echo number_format($rec['gold_silver'], 2); ?></span>
+                            <span class="fw-bold text-body blur-sensitive">AED <?php echo number_format($rec['gold_silver'], 2); ?></span>
                         </div>
-                        <div class="d-flex justify-content-between py-2 border-bottom border-light">
+                        <div class="d-flex justify-content-between py-2 border-bottom">
                             <span>Investments</span>
-                            <span class="fw-bold text-dark blur-sensitive">AED <?php echo number_format($rec['investments'], 2); ?></span>
+                            <span class="fw-bold text-body blur-sensitive">AED <?php echo number_format($rec['investments'], 2); ?></span>
                         </div>
                         <?php if ((float) ($rec['receivables'] ?? 0) > 0): ?>
-                            <div class="d-flex justify-content-between py-2 border-bottom border-light">
+                            <div class="d-flex justify-content-between py-2 border-bottom">
                                 <span>Money owed to you</span>
-                                <span class="fw-bold text-dark blur-sensitive">AED <?php echo number_format((float) $rec['receivables'], 2); ?></span>
+                                <span class="fw-bold text-body blur-sensitive">AED <?php echo number_format((float) $rec['receivables'], 2); ?></span>
                             </div>
                         <?php endif; ?>
                         <div class="d-flex justify-content-between py-2 text-danger">
@@ -274,12 +280,13 @@ foreach ($records as $r) {
                                     <input type="hidden" name="action" value="mark_paid">
                                     <input type="hidden" name="id" value="<?php echo (int) $rec['id']; ?>">
                                     <button type="submit" class="btn btn-success btn-sm w-100 rounded-pill shadow-sm py-2 hover-lift"
-                                        data-confirm="<?php echo Html::e('Mark ' . $rec['cycle_name'] . ' as paid (AED ' . number_format($rec['total_zakath'], 2) . ')?'); ?>" data-confirm-btn="Mark Paid">
+                                        aria-label="<?php echo Html::e('Mark Paid: ' . $rec['cycle_name']); ?>"
+                                        data-confirm="<?php echo Html::e('Mark ' . $rec['cycle_name'] . ' as paid?'); ?>" data-confirm-btn="Mark Paid">
                                         <i class="fa-solid fa-check me-1"></i> Mark Paid
                                     </button>
                                 </form>
                             <?php else: ?>
-                                <button class="btn btn-light btn-sm flex-grow-1 rounded-pill py-2 text-muted" disabled>
+                                <button type="button" class="btn btn-light btn-sm flex-grow-1 rounded-pill py-2 text-muted" disabled>
                                     <i class="fa-solid fa-check-double me-1"></i> Slipped/Settled
                                 </button>
                             <?php endif; ?>
@@ -288,14 +295,15 @@ foreach ($records as $r) {
                                 <input type="hidden" name="csrf_token" value="<?php echo SecurityHelper::generateCsrfToken(); ?>">
                                 <input type="hidden" name="action" value="delete_zakath">
                                 <input type="hidden" name="id" value="<?php echo (int) $rec['id']; ?>">
-                                <button type="submit" class="btn btn-outline-danger btn-sm rounded-circle p-2"
+                                <button type="submit" class="btn btn-outline-danger btn-sm btn-icon rounded-circle p-2"
+                                    aria-label="<?php echo Html::e('Delete Zakath entry for ' . $rec['cycle_name']); ?>"
                                     data-confirm="<?php echo Html::e('Delete Zakath entry for ' . $rec['cycle_name'] . '? This cannot be undone.'); ?>"
-                                    style="width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center;">
-                                    <i class="fa-solid fa-trash"></i>
+                                    style="width: 40px; height: 40px; display: inline-flex; align-items: center; justify-content: center;">
+                                    <i class="fa-solid fa-trash" aria-hidden="true"></i>
                                 </button>
                             </form>
                         <?php else: ?>
-                            <span class="badge bg-light text-muted w-100 py-2"><i class="fa-solid fa-lock me-1"></i> Read Only</span>
+                            <span class="badge bg-body-tertiary text-muted w-100 py-2"><i class="fa-solid fa-lock me-1"></i> Read Only</span>
                         <?php endif; ?>
                     </div>
                 </div>

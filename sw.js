@@ -1,5 +1,5 @@
 // Bump CACHE_NAME whenever the precached asset list (or the caching strategy) changes.
-const CACHE_NAME = 'expense-manager-v3';
+const CACHE_NAME = 'expense-manager-v4';
 
 // Paths are relative to this script (registered from BASE_URL, e.g. /expenses/sw.js),
 // so they work whether the app lives at / or /expenses/.
@@ -105,5 +105,99 @@ self.addEventListener('fetch', (event) => {
                     })
                 )
             )
+    );
+});
+
+// ── Notifications ───────────────────────────────────────────────────────────
+// A push carries no data. The text is fetched with the signed-in user's session, so a signed-out
+// device (or any failure) shows a generic message without details.
+
+const PUSH_API = new URL('./push_actions.php', self.location).href;
+let pushQueue = Promise.resolve(); // one at a time, so two pushes do not show the same alert twice
+
+self.addEventListener('push', (event) => {
+    pushQueue = pushQueue.then(handlePush, handlePush);
+    event.waitUntil(pushQueue);
+});
+
+function pushFetch(url, options) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 8000);
+    return fetch(url, Object.assign({ credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: abort.signal }, options))
+        .then((response) => {
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status);
+            }
+            return response.json();
+        })
+        .finally(() => clearTimeout(timer));
+}
+
+function pushPost(fields) {
+    return pushFetch(PUSH_API, { method: 'POST', body: new URLSearchParams(fields) });
+}
+
+function showAlert(title, body, tag, url, silent) {
+    return self.registration.showNotification(title, {
+        body: body,
+        tag: tag,
+        silent: silent === true,
+        icon: new URL('./assets/icons/icon-192.png', self.location).href,
+        data: { url: url }
+    });
+}
+
+async function handlePush() {
+    let subscription = null;
+    let device = '';
+    let answer = null;
+    try {
+        subscription = await self.registration.pushManager.getSubscription();
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(subscription.endpoint));
+        device = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+        answer = await pushFetch(PUSH_API + '?action=unread&device=' + device);
+    } catch (err) {
+        answer = null; // signed out, offline or server error
+    }
+
+    if (!answer || !answer.mine || !answer.items.length) {
+        await showAlert('Expense Manager', 'You have a new alert', 'alert-generic', 'dashboard.php');
+        if (answer && answer.known && !answer.mine) {
+            // Somebody else is signed in on this device now: stop the previous person's alerts
+            await pushPost({ action: 'unsubscribe', endpoint: subscription.endpoint, csrf_token: answer.csrf })
+                .then(() => subscription.unsubscribe())
+                .catch(() => {});
+        }
+        return;
+    }
+
+    let lastId = 0;
+    for (const item of answer.items) {
+        await showAlert(item.title, item.body, 'alert-' + item.id, item.url, answer.repeat);
+        lastId = Math.max(lastId, item.id);
+    }
+    if (!answer.repeat) {
+        await pushPost({ action: 'shown', device: device, last_id: lastId, csrf_token: answer.csrf }).catch(() => {});
+    }
+}
+
+// Open the alert's page. Only pages of this app, whatever the notification contains.
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const home = self.registration.scope;
+    let target = new URL('dashboard.php', home).href;
+    try {
+        const wanted = new URL((event.notification.data || {}).url, home);
+        if (wanted.origin === self.location.origin && wanted.href.startsWith(home)) {
+            target = wanted.href;
+        }
+    } catch (err) {
+        // keep the dashboard
+    }
+    event.waitUntil(
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+            const open = windows.find((client) => client.url === target);
+            return open ? open.focus() : self.clients.openWindow(target);
+        })
     );
 });

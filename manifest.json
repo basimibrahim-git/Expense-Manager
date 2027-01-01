@@ -1,6 +1,6 @@
 {
   "name": "Expense Manager",
-  "short_name": "ExpenseMngr",
+  "short_name": "Expense Manager",
   "start_url": "dashboard.php",
   "display": "standalone",
   "background_color": "#ffffff",

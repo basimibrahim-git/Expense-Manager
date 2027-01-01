@@ -1,0 +1,202 @@
+/* Expense pages only: add_expense, edit_expense, monthly_expenses, subscriptions, calendar, search.
+   Colours come from Bootstrap / theme variables so light and dark both work. */
+
+/* Flex child: let wide tables scroll inside their own box instead of widening the page */
+.main-content {
+    min-width: 0;
+}
+
+/* Icon buttons: comfortable touch target */
+.exp-actions .btn,
+.exp-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 40px;
+    min-height: 40px;
+}
+
+/* Checkbox with a 40px target around it */
+.exp-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 40px;
+    min-height: 40px;
+    margin: 0;
+    cursor: pointer;
+}
+
+.exp-check .form-check-input {
+    margin: 0;
+}
+
+/* Filters of the monthly list: behind a button on phones, always visible on wider screens */
+@media (min-width: 768px) {
+    .exp-filter.collapse:not(.show) {
+        display: block;
+    }
+}
+
+.exp-suggested {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.exp-more-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 16px;
+    text-align: left;
+    color: var(--text-dark);
+    background: var(--glass-bg);
+    border: 1px solid var(--bs-border-color, rgba(128, 128, 128, 0.35));
+    border-radius: 12px;
+}
+
+.exp-more-toggle .exp-chevron {
+    transition: transform 0.2s ease;
+}
+
+.more-open .exp-more-toggle .exp-chevron {
+    transform: rotate(180deg);
+}
+
+.exp-month-nav .btn {
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.45);
+}
+
+.exp-month-nav .btn:hover,
+.exp-month-nav .btn:focus-visible {
+    background: rgba(255, 255, 255, 0.18);
+}
+
+.exp-bulk-bar {
+    z-index: 1050;
+    bottom: 1.5rem;
+    left: 50%;
+    min-width: 300px;
+    border-radius: 50px;
+    transform: translateX(-50%);
+}
+
+@media (max-width: 767.98px) {
+    /* 16px keeps iOS from zooming into a focused field */
+    .exp-form .form-control,
+    .exp-form .form-select,
+    .exp-form .input-group-text {
+        font-size: 16px;
+    }
+
+    .exp-form .form-control,
+    .exp-form .form-select {
+        min-height: 44px;
+    }
+
+    /* Add Expense: rows first, then "More options", then Save */
+    .exp-add-form {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .exp-add-form .exp-rows-panel { order: 1; }
+    .exp-add-form .exp-more-wrap { order: 2; }
+    .exp-add-form .exp-shared-panel { order: 3; }
+    .exp-add-form .exp-save { order: 4; }
+
+    .exp-add-form:not(.more-open) .exp-more,
+    .exp-add-form:not(.multi-rows) .exp-row-own {
+        display: none !important;
+    }
+
+    .exp-add-form .row-amount-col { order: 1; }
+    .exp-add-form .row-desc-col { order: 2; }
+    .exp-add-form .row-category-col { order: 3; }
+    .exp-add-form .row-date-col { order: 4; }
+    .exp-add-form .row-card-wrap { order: 5; }
+    .exp-add-form .row-extra { order: 6; }
+
+    .exp-add-form .row-amount-col .form-control {
+        min-height: 56px;
+        font-size: 1.75rem;
+        font-weight: 600;
+    }
+
+    .exp-add-form:not(.multi-rows) .remove-row {
+        display: none;
+    }
+
+    .exp-add-form.multi-rows .row-amount-col {
+        padding-right: 48px;
+    }
+
+    .exp-add-form .row-extra .form-check-label {
+        padding: 8px 0;
+    }
+
+    /* Monthly list: each table row becomes a two-line block */
+    .exp-ledger,
+    .exp-ledger tbody {
+        display: block;
+    }
+
+    .exp-ledger thead tr {
+        display: flex;
+        align-items: center;
+    }
+
+    .exp-ledger thead th:not(:first-child) {
+        display: none;
+    }
+
+    .exp-ledger thead th:first-child {
+        width: auto !important;
+        padding: 4px 8px !important;
+        border: 0;
+    }
+
+    .exp-ledger tbody tr {
+        display: grid;
+        grid-template-columns: 40px minmax(0, 1fr) auto;
+        grid-template-areas: "check text amount" "check text actions";
+        column-gap: 8px;
+        align-items: center;
+        padding: 8px;
+    }
+
+    .exp-ledger tbody td {
+        padding: 0 !important;
+        border: 0;
+    }
+
+    .exp-ledger .cell-check { grid-area: check; }
+    .exp-ledger .cell-text { grid-area: text; overflow-wrap: anywhere; }
+    .exp-ledger .cell-amount { grid-area: amount; }
+    .exp-ledger .cell-actions { grid-area: actions; }
+
+    .exp-bulk-bar {
+        background: var(--white, var(--bs-body-bg));
+        right: 0;
+        bottom: 0;
+        left: 0;
+        min-width: 0;
+        margin: 0 !important;
+        border-radius: 16px 16px 0 0;
+        transform: none;
+    }
+
+    .exp-bulk-bar > div,
+    .exp-bulk-bar .exp-bulk-actions {
+        flex-wrap: wrap;
+    }
+
+    .exp-bulk-bar .btn {
+        min-height: 40px;
+    }
+}

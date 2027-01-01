@@ -77,7 +77,8 @@ if ($toSync !== null && LeanClient::isConfigured()) {
         @set_time_limit(120);
         try {
             [$tenantId, $entityId] = $toSync;
-            LeanSync::syncTenant($pdo, $tenantId, null, false, $entityId);
+            // The browser has its answer already, so wait for a sync in progress instead of dropping this one
+            LeanSync::syncTenant($pdo, $tenantId, null, false, $entityId, 30);
         } catch (Throwable $e) {
             error_log('Lean webhook sync: ' . $e->getMessage());
         }

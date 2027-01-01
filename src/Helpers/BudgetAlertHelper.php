@@ -15,7 +15,10 @@ use Throwable;
  *
  * Each (category, month) is alerted at most once per level via notification_log:
  *   kind 'budget_warn' / 'budget_over', ref_key "YYYY-MM:<category>".
- * All categories that newly crossed in one run go out in a single email.
+ * All categories that newly crossed in one run go out in a single email, and in one push
+ * notification (own log entries 'push_budget_warn' / 'push_budget_over', kept when the email fails,
+ * so the retried email does not push again).
+ * Percentages use the effective budget: own amount + amount carried over (BudgetHelper).
  */
 class BudgetAlertHelper
 {
@@ -140,9 +143,16 @@ class BudgetAlertHelper
 
         // Legacy data can hold several rows per category (one per family member); latest id wins,
         // matching budget.php.
+        try {
+            $effective = BudgetHelper::effective($pdo, $tenantId, $month, $year);
+        } catch (Throwable $e) {
+            error_log('[BudgetAlert] carry-over failed for tenant #' . $tenantId . ': ' . $e->getMessage());
+            $effective = [];
+        }
         $budgets = [];
         foreach ($rows as $r) {
-            $budgets[$r['category']] = ['budget' => (float) $r['budget'], 'spent' => (float) $r['spent']];
+            $carried = $effective[$r['category']]['carried'] ?? 0.0;
+            $budgets[$r['category']] = ['budget' => (float) $r['budget'] + $carried, 'spent' => (float) $r['spent'], 'carried' => $carried];
         }
         $monthSpent  = (float) $rows[0]['month_spent'];
         $totalBudget = 0.0;
@@ -209,9 +219,40 @@ class BudgetAlertHelper
 
         if (!$ok) {
             $release(); // next run (or next expense) retries
-            return 0;
         }
-        return count($alerts);
+        self::push($pdo, $tenantId, $alerts, $period);
+        return $ok ? count($alerts) : 0;
+    }
+
+    /** One short notification for the alerts that were not pushed before. Never throws. */
+    private static function push(PDO $pdo, int $tenantId, array $alerts, string $period): void
+    {
+        try {
+            $devices = PushHelper::audience($pdo, $tenantId);
+            if (!$devices) {
+                return;
+            }
+            $new = array_values(array_filter($alerts, fn($a) => PushHelper::claim(
+                $pdo,
+                $tenantId,
+                $a['level'] === 'over' ? self::KIND_OVER : self::KIND_WARN,
+                mb_substr($period . ':' . $a['category'], 0, 120)
+            )));
+            if (!$new) {
+                return;
+            }
+            $label = Categories::EXPENSE[$new[0]['category']] ?? $new[0]['category'];
+            if (count($new) > 1) {
+                $text = count($new) . ' categories need attention.';
+            } else {
+                $text = $new[0]['level'] === 'over'
+                    ? "{$label} is over budget."
+                    : "{$label} reached " . (int) floor($new[0]['pct']) . '% of its budget.';
+            }
+            PushHelper::deliver($pdo, $tenantId, $devices, 'Budget alert', $text, 'budget.php');
+        } catch (Throwable $e) {
+            error_log('[BudgetAlert] push failed for tenant #' . $tenantId . ': ' . $e->getMessage());
+        }
     }
 
     /**
@@ -243,7 +284,8 @@ class BudgetAlertHelper
             $status = $isOver ? 'Over budget' : 'Warning';
             $rowsHtml .= '<tr>'
                 . '<td style="' . $cell . '"><strong>' . Html::e($label) . '</strong></td>'
-                . '<td style="' . $cell . 'text-align:right;">' . Html::e($money($a['budget'])) . '</td>'
+                . '<td style="' . $cell . 'text-align:right;">' . Html::e($money($a['budget']))
+                . ($a['carried'] > 0 ? '<br><span style="color:#6b7280;font-size:12px;">incl. ' . Html::e($money($a['carried'])) . ' carried over</span>' : '') . '</td>'
                 . '<td style="' . $cell . 'text-align:right;">' . Html::e($money($a['spent'])) . '</td>'
                 . '<td style="' . $cell . 'text-align:right;color:' . $color . ';font-weight:700;">' . Html::e(number_format($a['pct'], 0)) . '%</td>'
                 . '<td style="' . $cell . 'color:' . $color . ';">' . Html::e($status) . '</td>'

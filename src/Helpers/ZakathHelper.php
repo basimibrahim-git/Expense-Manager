@@ -258,7 +258,8 @@ class ZakathHelper
             ];
             if (!empty($settings['use_manual_prices']) && $manual !== null) {
                 $out[$m] = $manualEntry;
-            } elseif ($mk !== null) {
+            } elseif ($mk !== null && ($mk['fresh'] || $manual === null)) {
+                // An out-of-date market price is only used when there is no manual price to fall back on
                 $out[$m] = [
                     'aed_per_gram' => (float) $mk['aed_per_gram'],
                     'kind'         => 'market',
@@ -411,6 +412,7 @@ class ZakathHelper
                 CURLOPT_TIMEOUT        => self::TOTAL_TIMEOUT,
                 CURLOPT_FOLLOWLOCATION => false,
                 CURLOPT_PROTOCOLS      => CURLPROTO_HTTPS,
+                CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4, // shared hosts often stall on IPv6
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_SSL_VERIFYHOST => 2,
                 CURLOPT_HTTPHEADER     => ['Accept: application/json'],
@@ -443,7 +445,8 @@ class ZakathHelper
             if (!is_string($raw) || $raw === '' || $code !== 200) {
                 // One slower retry on its own (IPv4, longer timeouts): shared hosts often stall on
                 // IPv6 or a slow DNS lookup, which shows up as "HTTP 0" in the parallel request.
-                [$raw, $code, $retryError] = self::httpGetOnce($urls[$key]);
+                // Only from cron: in a page view the retries would block the user for 10+ seconds.
+                [$raw, $code, $retryError] = PHP_SAPI === 'cli' ? self::httpGetOnce($urls[$key]) : [null, $code, 'not retried in a page view'];
                 if ($raw === null) {
                     // Never log the URL: it may carry an API key.
                     $first = $errno ? curl_strerror($errno) : ($code ? "HTTP $code" : 'no response before the deadline');
@@ -593,10 +596,11 @@ class ZakathHelper
      * Due date a calculation saved today should be filed under. After a due date passes, the grace
      * period lasts until the next due date: a calculation made then belongs to the cycle that just
      * ended, unless that cycle already has a paid calculation (then it belongs to the upcoming one).
+     * From 30 days before the next due date, when its reminders start, it always belongs to that one.
      */
     public static function filingDueDate(PDO $pdo, int $tenantId, array $hawl): string
     {
-        if ($hawl['prev_due'] !== null && !self::hasPaidCalculation($pdo, $tenantId, $hawl['prev_due'])) {
+        if ($hawl['prev_due'] !== null && (int) $hawl['days_left'] > 30 && !self::hasPaidCalculation($pdo, $tenantId, $hawl['prev_due'])) {
             return $hawl['prev_due'];
         }
         return $hawl['due'];
@@ -713,30 +717,26 @@ class ZakathHelper
             error_log('ZakathHelper: net worth items failed: ' . $e->getMessage());
         }
 
-        // Money lent and not yet fully repaid
+        // Instalment plans: only what falls due within the next 12 months is deductible, not the whole loan
         try {
-            $stmt = $pdo->prepare("SELECT amount, currency, status FROM lending_tracker WHERE tenant_id = ? AND status IN ('Pending', 'Partially Paid')");
-            $stmt->execute([$tenantId]);
-            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-            $rate = null;
-            $count = 0;
-            $partial = 0;
-            foreach ($rows as $r) {
-                $amt = (float) $r['amount'];
-                if (strtoupper((string) $r['currency']) === 'INR') {
-                    $rate = $rate ?? ExchangeRateHelper::getRate('INR', 'AED', $pdo);
-                    $amt *= $rate;
-                }
-                $out['receivables']['amount'] += $amt;
-                $count++;
-                if ($r['status'] === 'Partially Paid') {
-                    $partial++;
-                }
+            $instalments = InstallmentHelper::dueWithinYear($pdo, $tenantId);
+            if ($instalments > 0) {
+                $out['liabilities']['amount'] += $instalments;
+                $out['liabilities']['parts'][] = 'instalments due in the next 12 months ' . self::money($instalments);
             }
+        } catch (Throwable $e) {
+            error_log('ZakathHelper: instalment plans failed: ' . $e->getMessage());
+        }
+
+        // Money lent and not yet repaid (the remaining amount of each open loan)
+        try {
+            $lent = LendingHelper::totals($pdo, $tenantId);
+            $out['receivables']['amount'] += $lent['pending'];
+            $count = $lent['open_count'];
             if ($count > 0) {
-                $out['receivables']['parts'][] = $count . ' open loan' . ($count === 1 ? '' : 's') . ' in Lending Tracker';
-                if ($partial > 0) {
-                    $out['receivables']['parts'][] = $partial . ' partially repaid — full amount counted, reduce by what was repaid';
+                $out['receivables']['parts'][] = 'remaining on ' . $count . ' open loan' . ($count === 1 ? '' : 's') . ' in Lending Tracker';
+                if ($lent['unknown_partial'] > 0) {
+                    $out['receivables']['parts'][] = $lent['unknown_partial'] . ' partially repaid without recorded repayments — full amount counted, record the repayments or reduce it';
                 }
             }
         } catch (Throwable $e) {

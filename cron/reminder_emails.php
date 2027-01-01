@@ -2,15 +2,17 @@
 /**
  * Unified Daily Cron Script
  *
- * Runs daily at 9 AM. Does two jobs:
+ * Runs daily. Does two jobs:
  *
  * 1. Reminder emails — sends alerts at 4 checkpoints relative to each reminder's alert_date:
  *      -7 days  → "1 week before" warning
  *      -3 days  → "3 days before" warning
  *       0 days  → "due today" alert
  *      +3 days  → "3 days overdue" follow-up
+ *    Weekly and daily reminders get fewer emails (ReminderHelper::emailOffsets). Recurring reminders
+ *    move to their next date once the current occurrence is over, whether or not mail worked.
  *
- * 2. Monthly digest — on the 1st of each month, sends each tenant's family_admin
+ * 2. Monthly digest — once a month (on the 1st, retried until the 5th), sends each tenant's family_admin
  *    a summary of the previous month (income, expenses, top categories, budget performance).
  *
  * Cron setup (runs daily at 9 AM server time):
@@ -46,6 +48,9 @@ require_once dirname(__DIR__) . '/autoload.php';
 
 use App\Core\Bootstrap;
 use App\Helpers\MailHelper;
+use App\Helpers\Notifier;
+use App\Helpers\ReminderHelper;
+use App\Helpers\UserStatus;
 use App\Helpers\ExchangeRateHelper;
 
 Bootstrap::init();
@@ -65,11 +70,12 @@ $pdo->exec("CREATE TABLE IF NOT EXISTS reminder_email_log (
 
 // ── Config ────────────────────────────────────────────────────────────────────
 // Each reminder is emailed to the users of its own tenant (family_admin + users).
-// MAIL_RECIPIENTS is only a fallback for tenants that have no user with an email address.
+// MAIL_RECIPIENTS is only a fallback for tenants that have no user with an email address
+// (not for tenants where everyone turned email notifications off).
 $RECIPIENTS = array_values(array_filter(array_map('trim', explode(',', $_ENV['MAIL_RECIPIENTS'] ?? ''))));
 
-$OFFSETS = [-7, -3, 0, 3];  // days relative to alert_date
 $today      = date('Y-m-d');
+$yesterday  = date('Y-m-d', strtotime('-1 day'));
 
 // ── Load all active reminders ─────────────────────────────────────────────────
 $stmt = $pdo->query(
@@ -86,65 +92,78 @@ $errors  = 0;
 
 logLine("INFO  Today=$today | Reminders found=" . count($reminders) . " | Fallback recipients=" . count($RECIPIENTS));
 
+// ── Advance recurring reminders ───────────────────────────────────────────────
+// Separate from sending, so failed mail or missed cron days never leave a reminder stuck.
+foreach ($reminders as &$rem) {
+    try {
+        advanceReminder($pdo, $rem, $today);
+    } catch (Throwable $e) {
+        $errors++;
+        logLine("ERROR reminder #{$rem['id']} — could not advance: " . $e->getMessage());
+    }
+}
+unset($rem);
+
 foreach ($reminders as $rem) {
-    $alert_date = date('Y-m-d', strtotime($rem['alert_date']));
-    $triggers   = array_map(fn($o) => date('Y-m-d', strtotime("$alert_date $o days")) . "({$o}d)", $OFFSETS);
-    logLine("CHECK reminder #{$rem['id']} \"{$rem['title']}\" alert={$alert_date} | triggers=" . implode(', ', $triggers));
+    try {
+        $alert_date = date('Y-m-d', strtotime($rem['alert_date']));
+        $offsets    = ReminderHelper::emailOffsets($rem['recurrence_type'] ?? 'none');
+        $triggers   = array_map(fn($o) => date('Y-m-d', strtotime("$alert_date $o days")) . "({$o}d)", $offsets);
+        logLine("CHECK reminder #{$rem['id']} \"{$rem['title']}\" alert={$alert_date} | triggers=" . implode(', ', $triggers));
 
-    foreach ($OFFSETS as $offset) {
-        // What calendar date does this offset correspond to?
-        $trigger_date = date('Y-m-d', strtotime("$alert_date $offset days"));
-        // Allow 1-day retry grace: if yesterday's cron run failed, retry today
-        $yesterday    = date('Y-m-d', strtotime('-1 day'));
+        foreach ($offsets as $offset) {
+            // What calendar date does this offset correspond to?
+            $trigger_date = date('Y-m-d', strtotime("$alert_date $offset days"));
 
-        if ($trigger_date !== $today && $trigger_date !== $yesterday) {
-            continue;
-        }
-
-        // Already sent for this offset in the CURRENT cycle? The email goes out on the trigger
-        // date or (grace retry) the day after, so only log rows from that window count.
-        // Recurring reminders keep their id, so older cycles' rows must not block new emails.
-        $check = $pdo->prepare(
-            "SELECT id FROM reminder_email_log
-              WHERE reminder_id = ? AND offset_days = ? AND sent_date BETWEEN ? AND ?"
-        );
-        $check->execute([$rem['id'], $offset, $trigger_date, date('Y-m-d', strtotime("$trigger_date +1 day"))]);
-        if ($check->fetch()) {
-            $skipped++;
-            logLine("SKIP  reminder #{$rem['id']} ({$rem['title']}) offset={$offset}d — already sent");
-            continue;
-        }
-
-        $to = reminderRecipients($pdo, $rem['tenant_id'] ?? null, $RECIPIENTS);
-        if (empty($to)) {
-            $errors++;
-            logLine("ERROR reminder #{$rem['id']} ({$rem['title']}) — no recipients for tenant #" . (int) ($rem['tenant_id'] ?? 0) . " and MAIL_RECIPIENTS is empty");
-            continue;
-        }
-
-        // ── Build email ───────────────────────────────────────────────────────
-        [$subject, $html] = buildEmail($rem, $offset);
-
-        $ok = MailHelper::send($to, $subject, $html);
-
-        if ($ok) {
-            // INSERT IGNORE guards against a rare simultaneous double-run
-            $log = $pdo->prepare(
-                "INSERT IGNORE INTO reminder_email_log (reminder_id, offset_days, sent_date)
-                 VALUES (?, ?, ?)"
-            );
-            $log->execute([$rem['id'], $offset, $today]);
-            $sent++;
-            logLine("SENT  reminder #{$rem['id']} ({$rem['title']}) offset={$offset}d");
-
-            // Advance recurring reminder after the due-date email
-            if ($offset === 0 && ($rem['recurrence_type'] ?? 'none') !== 'none') {
-                advanceReminder($pdo, $rem);
+            // Allow 1-day retry grace: if yesterday's cron run failed, retry today
+            if ($trigger_date !== $today && $trigger_date !== $yesterday) {
+                continue;
             }
-        } else {
-            $errors++;
-            logLine("ERROR reminder #{$rem['id']} ({$rem['title']}) offset={$offset}d — mail failed, will retry tomorrow");
+
+            // Already sent for this offset in the CURRENT cycle? The email goes out on the trigger
+            // date or (grace retry) the day after, so only log rows from that window count.
+            // Recurring reminders keep their id, so older cycles' rows must not block new emails.
+            $check = $pdo->prepare(
+                "SELECT id FROM reminder_email_log
+                  WHERE reminder_id = ? AND offset_days = ? AND sent_date BETWEEN ? AND ?"
+            );
+            $check->execute([$rem['id'], $offset, $trigger_date, date('Y-m-d', strtotime("$trigger_date +1 day"))]);
+            if ($check->fetch()) {
+                $skipped++;
+                logLine("SKIP  reminder #{$rem['id']} ({$rem['title']}) offset={$offset}d — already sent");
+                continue;
+            }
+
+            $to = reminderRecipients($pdo, $rem['tenant_id'] ?? null, $RECIPIENTS);
+            if (empty($to)) {
+                $skipped++;
+                logLine("SKIP  reminder #{$rem['id']} ({$rem['title']}) — no recipients for tenant #" . (int) ($rem['tenant_id'] ?? 0) . " (no address on file, or email notifications are off)");
+                continue;
+            }
+
+            // ── Build email ───────────────────────────────────────────────────
+            [$subject, $html] = buildEmail($rem, $offset, ReminderHelper::daysBetween($today, $alert_date));
+
+            if (MailHelper::send($to, $subject, $html)) {
+                // INSERT IGNORE guards against a rare simultaneous double-run
+                $log = $pdo->prepare(
+                    "INSERT IGNORE INTO reminder_email_log (reminder_id, offset_days, sent_date)
+                     VALUES (?, ?, ?)"
+                );
+                $log->execute([$rem['id'], $offset, $today]);
+                $sent++;
+                logLine("SENT  reminder #{$rem['id']} ({$rem['title']}) offset={$offset}d");
+            } else {
+                $errors++;
+                logLine("ERROR reminder #{$rem['id']} ({$rem['title']}) offset={$offset}d — mail failed"
+                    . ($trigger_date === $today ? ', will retry tomorrow' : ''));
+            }
         }
+    } catch (Throwable $e) {
+        // One bad reminder never stops the others, the digest or the jobs below.
+        $errors++;
+        logLine("ERROR reminder #{$rem['id']} — " . $e->getMessage());
+        error_log("Reminder #{$rem['id']} failed: " . $e->getMessage());
     }
 }
 
@@ -154,13 +173,18 @@ logLine("Done. Sent=$sent Skipped=$skipped Errors=$errors");
 try {
     $purged = \App\Helpers\AuditHelper::purgeOldLogs($pdo);
     if ($purged > 0) logLine("PURGE Deleted $purged old audit log entries");
-} catch (Exception $e) {
+} catch (Throwable $e) {
     error_log("Audit purge error: " . $e->getMessage());
 }
 
-// ── Monthly digest (1st of the month only) ────────────────────────────────────
-if ((int) date('j') === 1) {
-    runMonthlyDigest($pdo);
+// ── Monthly digest (1st of the month; the 2nd-5th only catch up if it was missed) ─
+if ((int) date('j') <= 5) {
+    try {
+        runMonthlyDigest($pdo);
+    } catch (Throwable $e) {
+        logLine('DIGEST ERROR ' . $e->getMessage());
+        error_log('Monthly digest failed: ' . $e->getMessage());
+    }
 }
 
 // ── Feature jobs (cron/jobs/*.php) ────────────────────────────────────────────
@@ -189,46 +213,57 @@ function logLine(string $msg): void
 }
 
 /**
- * Email addresses of a tenant's users (family_admin + user roles); falls back to MAIL_RECIPIENTS
- * when the tenant has none. Cached per tenant for the run.
+ * Email addresses of a tenant's active users (family_admin + user roles) who have email notifications
+ * on. Falls back to MAIL_RECIPIENTS only when the tenant has no address at all. Cached per tenant.
  */
 function reminderRecipients(PDO $pdo, $tenantId, array $fallback): array
 {
     static $cache = [];
     $tid = (int) $tenantId;
     if (!isset($cache[$tid])) {
+        $known = [];
         $emails = [];
         if ($tid > 0) {
-            $stmt = $pdo->prepare(
-                "SELECT DISTINCT email FROM users
-                  WHERE tenant_id = ? AND role IN ('family_admin', 'user')
-                    AND email IS NOT NULL AND email <> ''"
-            );
-            $stmt->execute([$tid]);
-            $emails = array_values(array_filter(
-                $stmt->fetchAll(PDO::FETCH_COLUMN),
-                fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL) !== false
-            ));
+            $base = "SELECT DISTINCT u.email
+                       FROM users u
+                       LEFT JOIN user_preferences p ON p.user_id = u.id
+                      WHERE u.tenant_id = ? AND u.role IN ('family_admin', 'user')
+                        AND u.email IS NOT NULL AND u.email <> ''";
+            $fetch = function (string $sql) use ($pdo, $tid): array {
+                $stmt = $pdo->prepare($sql);
+                $stmt->execute([$tid]);
+                return array_values(array_filter(
+                    $stmt->fetchAll(PDO::FETCH_COLUMN),
+                    fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL) !== false
+                ));
+            };
+            $known  = $fetch($base);
+            $emails = $fetch($base . " AND COALESCE(p.notifications_enabled, 1) = 1 AND " . UserStatus::activeSql($pdo, 'u'));
         }
-        $cache[$tid] = !empty($emails) ? $emails : $fallback;
+        $cache[$tid] = empty($known) ? $fallback : $emails;
     }
     return $cache[$tid];
 }
 
-function advanceReminder(PDO $pdo, array $rem): void
+/** Moves a recurring reminder whose current occurrence is over to its next date (also in $rem). */
+function advanceReminder(PDO $pdo, array &$rem, string $today): void
 {
-    $map = [
-        'daily'   => '+1 day',
-        'weekly'  => '+1 week',
-        'monthly' => '+1 month',
-        'yearly'  => '+1 year',
-    ];
-    $interval = $map[$rem['recurrence_type']] ?? null;
-    if ($interval === null) return;
+    $stored = isset($rem['anchor_day']) ? (int) $rem['anchor_day'] : null;
+    $next = ReminderHelper::advance((string) $rem['alert_date'], $rem['recurrence_type'] ?? 'none', $today, $stored);
+    if ($next === null) return;
 
-    $next = date('Y-m-d H:i:s', strtotime($rem['alert_date'] . ' ' . $interval));
-    $pdo->prepare("UPDATE reminders SET alert_date = ? WHERE id = ?")
-        ->execute([$next, $rem['id']]);
+    // Remember the intended day (e.g. the 31st), which the new date may lose in a short month.
+    // The column only exists once migrations/2027_01_01_bugfix_release.sql has been run.
+    if (array_key_exists('anchor_day', $rem)) {
+        $rem['anchor_day'] = ReminderHelper::anchorDay((string) $rem['alert_date'], $stored);
+        $pdo->prepare("UPDATE reminders SET anchor_day = ? WHERE id = ? AND tenant_id <=> ?")
+            ->execute([$rem['anchor_day'], $rem['id'], $rem['tenant_id']]);
+    }
+
+    // Matching the old date keeps an edit made by the user in the meantime.
+    $pdo->prepare("UPDATE reminders SET alert_date = ? WHERE id = ? AND tenant_id <=> ? AND alert_date = ?")
+        ->execute([$next, $rem['id'], $rem['tenant_id'], $rem['alert_date']]);
+    $rem['alert_date'] = $next;
     logLine("ADVANCE reminder #{$rem['id']} ({$rem['title']}) → next alert_date={$next}");
 }
 
@@ -241,6 +276,7 @@ function runMonthlyDigest(PDO $pdo): void
     $prevMonth  = (int) date('n', strtotime('first day of last month'));
     $prevYear   = (int) date('Y', strtotime('first day of last month'));
     $monthLabel = date('F Y', mktime(0, 0, 0, $prevMonth, 1, $prevYear));
+    $refKey     = sprintf('%04d-%02d', $prevYear, $prevMonth);
 
     $tenants = $pdo->query("SELECT id, family_name FROM tenants ORDER BY id ASC")->fetchAll(PDO::FETCH_ASSOC);
     $total   = count($tenants);
@@ -253,15 +289,35 @@ function runMonthlyDigest(PDO $pdo): void
         $name = $tenant['family_name'];
 
         try {
+            $done = $pdo->prepare("SELECT 1 FROM notification_log WHERE tenant_id = ? AND kind = 'monthly_digest' AND ref_key = ?");
+            $done->execute([$tid, $refKey]);
+            $alreadySent = (bool) $done->fetchColumn();
+            if (!$alreadySent) {
+                // Digests sent before notification_log was used for them only left an audit entry
+                $done = $pdo->prepare("SELECT 1 FROM audit_logs WHERE tenant_id = ? AND action = 'monthly_digest_sent' AND created_at >= ? LIMIT 1");
+                $done->execute([$tid, date('Y-m-01')]);
+                $alreadySent = (bool) $done->fetchColumn();
+            }
+            if ($alreadySent) {
+                logLine("DIGEST SKIP Tenant #{$tid} ({$name}) — already sent");
+                continue;
+            }
+
             $adminStmt = $pdo->prepare(
-                "SELECT id, name, email FROM users WHERE tenant_id = ? AND role = 'family_admin'
-                  AND email IS NOT NULL AND email <> '' LIMIT 1"
+                "SELECT u.id, u.name, u.email
+                   FROM users u
+                   LEFT JOIN user_preferences p ON p.user_id = u.id
+                  WHERE u.tenant_id = ? AND u.role = 'family_admin'
+                    AND u.email IS NOT NULL AND u.email <> ''
+                    AND COALESCE(p.notifications_enabled, 1) = 1
+                    AND " . UserStatus::activeSql($pdo, 'u') . "
+                  ORDER BY u.id LIMIT 1"
             );
             $adminStmt->execute([$tid]);
             $admin = $adminStmt->fetch(PDO::FETCH_ASSOC);
 
             if (!$admin) {
-                logLine("DIGEST SKIP Tenant #{$tid} ({$name}) — no family_admin email");
+                logLine("DIGEST SKIP Tenant #{$tid} ({$name}) — no family_admin with an email address and notifications on");
                 continue;
             }
 
@@ -283,17 +339,15 @@ function runMonthlyDigest(PDO $pdo): void
             $s->execute([$tid, $prevMonth, $prevYear]);
             $topCategories = $s->fetchAll(PDO::FETCH_ASSOC);
 
-            // Budget performance
-            $s = $pdo->prepare(
-                "SELECT b.category, b.amount AS budget_amount, COALESCE(SUM(e.amount),0) AS actual_spent
-                   FROM budgets b
-                   LEFT JOIN expenses e ON e.tenant_id=b.tenant_id AND e.category=b.category
-                        AND MONTH(e.expense_date)=? AND YEAR(e.expense_date)=?
-                  WHERE b.tenant_id=? AND b.month=? AND b.year=?
-                  GROUP BY b.category, b.amount ORDER BY b.category ASC"
-            );
-            $s->execute([$prevMonth, $prevYear, $tid, $prevMonth, $prevYear]);
-            $budgets = $s->fetchAll(PDO::FETCH_ASSOC);
+            // Budget performance (limits include amounts carried over from earlier months)
+            $s = $pdo->prepare("SELECT category, SUM(amount) FROM expenses WHERE tenant_id=? AND MONTH(expense_date)=? AND YEAR(expense_date)=? GROUP BY category");
+            $s->execute([$tid, $prevMonth, $prevYear]);
+            $spentBy = $s->fetchAll(PDO::FETCH_KEY_PAIR);
+            $budgets = [];
+            foreach (\App\Helpers\BudgetHelper::effective($pdo, $tid, $prevMonth, $prevYear) as $category => $b) {
+                $budgets[] = ['category' => $category, 'budget_amount' => $b['effective'], 'actual_spent' => (float) ($spentBy[$category] ?? 0)];
+            }
+            usort($budgets, fn($a, $b) => strcasecmp((string) $a['category'], (string) $b['category']));
 
             // Sinking funds
             $s = $pdo->prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(current_saved),0) AS total FROM sinking_funds WHERE tenant_id=?");
@@ -304,15 +358,14 @@ function runMonthlyDigest(PDO $pdo): void
 
             $html    = buildDigestEmail($name, $admin['name'], $monthLabel, $totalIncome, $totalExpenses, $netSavings, $savingsRate, $topCategories, $totalExpenses, $budgets, $goalCount, $totalSaved);
             $subject = 'Your ' . $monthLabel . ' Financial Digest — ' . $name;
-            $ok      = \App\Helpers\MailHelper::send([$admin['email']], $subject, $html);
-
-            digestAuditLog($pdo, $tid, (int) $admin['id'], 'monthly_digest_sent', "Month={$monthLabel} | To={$admin['email']} | Income={$totalIncome} | Expenses={$totalExpenses}");
+            $ok      = Notifier::sendOnce($pdo, $tid, 'monthly_digest', $refKey, $subject, $html, [$admin['email']]);
 
             if ($ok) {
+                digestAuditLog($pdo, $tid, (int) $admin['id'], 'monthly_digest_sent', "Month={$monthLabel} | To={$admin['email']} | Income={$totalIncome} | Expenses={$totalExpenses}");
                 $sent++;
                 logLine("DIGEST SENT Tenant #{$tid} ({$name}) → {$admin['email']}");
             } else {
-                logLine("DIGEST ERROR Tenant #{$tid} ({$name}) → mail() failed");
+                logLine("DIGEST ERROR Tenant #{$tid} ({$name}) → mail() failed, will retry until the 5th");
             }
         } catch (Throwable $e) {
             error_log("[monthly_digest] Tenant #{$tid}: " . $e->getMessage());
@@ -474,26 +527,37 @@ function buildDigestEmail(string $familyName, string $adminName, string $monthLa
 // Reminder Email Helpers
 // ═════════════════════════════════════════════════════════════════════════════
 
-function buildEmail(array $rem, int $offset): array
+/**
+ * @param int $offset   Checkpoint being sent (-7, -3, 0, 3)
+ * @param int $daysLeft Real days from today to the due date: one less than planned on a retry,
+ *                      so an email sent the day after never says "today"
+ */
+function buildEmail(array $rem, int $offset, int $daysLeft): array
 {
     $title         = htmlspecialchars($rem['title']);
     $family        = htmlspecialchars($rem['family_name'] ?? 'Your Family');
     $alert_pretty  = date('l, d F Y \a\t h:i A', strtotime($rem['alert_date']));
-    $days_abs      = abs($offset);
+    $days_abs      = abs($daysLeft);
 
-    if ($offset < 0) {
-        $timing_label  = $days_abs === 7 ? '1 Week'  : "$days_abs Days";
+    if ($daysLeft > 0) {
+        $timing_label  = $days_abs === 7 ? '1 Week'  : "$days_abs Day" . ($days_abs === 1 ? '' : 's');
         $subject       = "⏰ Reminder: {$rem['title']} — {$timing_label} to go";
         $headline      = "{$timing_label} Until Reminder Date";
         $badge_color   = $offset === -7 ? '#198754' : '#ffc107';
         $badge_text    = $offset === -7 ? '#fff'    : '#212529';
         $message       = "This is a heads-up that the following reminder is coming up in <strong>{$timing_label}</strong>.";
-    } elseif ($offset === 0) {
+    } elseif ($daysLeft === 0) {
         $subject       = "🔔 Reminder Due Today: {$rem['title']}";
         $headline      = "Today Is the Reminder Date";
         $badge_color   = '#dc3545';
         $badge_text    = '#fff';
         $message       = "Today is the date set for the following reminder. Please take any necessary action.";
+    } elseif ($daysLeft === -1) {
+        $subject       = "⚠️ Reminder Was Due Yesterday: {$rem['title']}";
+        $headline      = "Reminder Was Due Yesterday";
+        $badge_color   = '#dc3545';
+        $badge_text    = '#fff';
+        $message       = "The following reminder was due yesterday. Please take any necessary action.";
     } else {
         $subject       = "⚠️ Overdue Reminder: {$rem['title']} ({$days_abs}d ago)";
         $headline      = "Reminder Was {$days_abs} Day" . ($days_abs === 1 ? '' : 's') . " Ago";

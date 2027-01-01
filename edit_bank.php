@@ -123,7 +123,7 @@ Layout::sidebar();
                         <input type="hidden" name="action" value="delete">
                         <input type="hidden" name="id" value="<?php echo (int) $bank['id']; ?>">
                         <button type="submit" class="btn btn-outline-danger rounded-pill py-2.5 fw-bold hover-lift"
-                                data-confirm="<?php echo Html::e('Are you sure you want to remove the ' . $bank['bank_name'] . ' account? Historical snapshots are retained.'); ?>" data-confirm-btn="Remove">
+                                data-confirm="<?php echo Html::e('Are you sure you want to remove the ' . $bank['bank_name'] . ' account? All of its balance snapshots will be permanently deleted. Income, expenses and card payments are kept, but no longer linked to this bank.'); ?>" data-confirm-btn="Remove">
                             <i class="fa-solid fa-trash me-2"></i> Remove Bank Account
                         </button>
                     </form>

@@ -15,44 +15,69 @@ class PasswordResetHelper
     public const TTL_MINUTES = 60;
 
     /**
-     * Max reset emails per user / per IP within the window below.
+     * Max reset emails per user / requests per IP within the window below.
      */
     private const MAX_PER_USER = 3;
     private const MAX_PER_IP   = 10;
     private const WINDOW_MIN   = 15;
 
     /**
-     * True when this IP or user has asked for too many reset links recently.
-     * Callers must show the same message whether or not the account exists.
+     * Record a reset request from this IP. Returns false when the IP has made too many recently.
+     *
+     * Every request counts, whether or not the account exists. (password_resets only has rows for
+     * real accounts, so counting those would reveal which emails are registered.)
      */
-    public static function isRateLimited(PDO $pdo, ?int $userId, string $ip): bool
+    public static function registerRequest(PDO $pdo, string $ip): bool
     {
-        $stmt = $pdo->prepare("SELECT COUNT(*) FROM password_resets
-                               WHERE request_ip = ? AND created_at >= DATE_SUB(NOW(), INTERVAL " . self::WINDOW_MIN . " MINUTE)");
+        $pdo->exec("CREATE TABLE IF NOT EXISTS `password_reset_attempts` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `ip` VARCHAR(45) NOT NULL,
+            `attempted_at` DATETIME NOT NULL,
+            PRIMARY KEY (`id`),
+            INDEX `idx_reset_ip` (`ip`, `attempted_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+
+        // Record first, then count, so parallel requests cannot all slip under the limit.
+        $pdo->prepare("INSERT INTO password_reset_attempts (ip, attempted_at) VALUES (?, NOW())")->execute([$ip]);
+        $attemptId = (int) $pdo->lastInsertId();
+
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM password_reset_attempts
+                               WHERE ip = ? AND attempted_at >= DATE_SUB(NOW(), INTERVAL " . self::WINDOW_MIN . " MINUTE)");
         $stmt->execute([$ip]);
-        if ((int) $stmt->fetchColumn() >= self::MAX_PER_IP) {
-            return true;
+        $allowed = (int) $stmt->fetchColumn() <= self::MAX_PER_IP;
+
+        if (!$allowed) {
+            // Refused requests do not extend the wait.
+            $pdo->prepare("DELETE FROM password_reset_attempts WHERE id = ?")->execute([$attemptId]);
         }
-        if ($userId !== null) {
-            $stmt = $pdo->prepare("SELECT COUNT(*) FROM password_resets
-                                   WHERE user_id = ? AND created_at >= DATE_SUB(NOW(), INTERVAL " . self::WINDOW_MIN . " MINUTE)");
-            $stmt->execute([$userId]);
-            if ((int) $stmt->fetchColumn() >= self::MAX_PER_USER) {
-                return true;
-            }
+        if (mt_rand(1, 50) === 1) {
+            $pdo->exec("DELETE FROM password_reset_attempts WHERE attempted_at < DATE_SUB(NOW(), INTERVAL 1 DAY)");
         }
-        return false;
+        return $allowed;
     }
 
     /**
-     * Create a new token for the user (invalidating older unused ones) and return the raw token.
+     * True when this user was sent too many reset links recently.
+     * Callers must not show this to the visitor: it would reveal that the account exists.
+     */
+    public static function isUserLimited(PDO $pdo, int $userId): bool
+    {
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM password_resets
+                               WHERE user_id = ? AND created_at >= DATE_SUB(NOW(), INTERVAL " . self::WINDOW_MIN . " MINUTE)");
+        $stmt->execute([$userId]);
+        return (int) $stmt->fetchColumn() >= self::MAX_PER_USER;
+    }
+
+    /**
+     * Create a new token for the user and return the raw token.
+     *
+     * Older unused links stay valid until they expire: if a new request cancelled them, anyone who
+     * knows the email address could keep the owner from resetting. consume() burns all of them.
      */
     public static function create(PDO $pdo, int $userId, string $ip): string
     {
         $token = bin2hex(random_bytes(32));
 
-        $pdo->prepare("UPDATE password_resets SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL")
-            ->execute([$userId]);
         $pdo->prepare("INSERT INTO password_resets (user_id, token_hash, expires_at, request_ip)
                        VALUES (?, ?, DATE_ADD(NOW(), INTERVAL " . self::TTL_MINUTES . " MINUTE), ?)")
             ->execute([$userId, hash('sha256', $token), $ip]);
@@ -61,7 +86,7 @@ class PasswordResetHelper
     }
 
     /**
-     * Look up a valid (unused, unexpired) token. Returns reset id + user fields, or null.
+     * Look up a valid (unused, unexpired) token of an active account. Returns reset id + user fields, or null.
      */
     public static function find(PDO $pdo, string $token): ?array
     {
@@ -71,7 +96,8 @@ class PasswordResetHelper
         $stmt = $pdo->prepare("SELECT pr.id AS reset_id, u.id AS user_id, u.tenant_id, u.email, u.name
                                FROM password_resets pr
                                JOIN users u ON u.id = pr.user_id
-                               WHERE pr.token_hash = ? AND pr.used_at IS NULL AND pr.expires_at > NOW()");
+                               WHERE pr.token_hash = ? AND pr.used_at IS NULL AND pr.expires_at > NOW()
+                                 AND " . UserStatus::activeSql($pdo, 'u'));
         $stmt->execute([hash('sha256', $token)]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         return $row ?: null;

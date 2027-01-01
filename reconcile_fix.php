@@ -57,11 +57,16 @@ if (abs($diff) < 0.01) {
 $desc = 'Reconciliation Adjustment (' . $dt->format('F Y') . ')';
 
 try {
+    // One Auto-Fix at a time per family: the tenant row stays locked until commit/rollback
+    $pdo->beginTransaction();
+    $pdo->prepare("SELECT id FROM tenants WHERE id = ? FOR UPDATE")->execute([$tenant_id]);
+
     // Block double submission: an adjustment for this month already exists
     $dup = $pdo->prepare("SELECT (SELECT COUNT(*) FROM income WHERE tenant_id = ? AND category = 'Adjustment' AND description = ? AND income_date = ?)
         + (SELECT COUNT(*) FROM expenses WHERE tenant_id = ? AND category = 'Adjustment' AND description = ? AND expense_date = ?)");
     $dup->execute([$tenant_id, $desc, $date, $tenant_id, $desc, $date]);
     if ((int) $dup->fetchColumn() > 0) {
+        $pdo->rollBack();
         Flash::redirect($back, 'error', 'An adjustment for this month was already recorded. Delete it first to re-run Auto-Fix.');
     }
 
@@ -74,8 +79,12 @@ try {
         $stmt = $pdo->prepare("INSERT INTO expenses (user_id, tenant_id, spent_by_user_id, amount, description, category, payment_method, expense_date, currency) VALUES (?, ?, ?, ?, ?, 'Adjustment', 'Cash', ?, 'AED')");
         $stmt->execute([$user_id, $tenant_id, $user_id, abs($diff), $desc, $date]);
     }
+    $pdo->commit();
     AuditHelper::log($pdo, 'reconcile_auto_fix', "$desc: $diff AED");
 } catch (PDOException $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
     error_log("Reconcile Fix Error: " . $e->getMessage());
     Flash::redirect($back, 'error', 'Failed to record the adjustment.');
 }

@@ -136,4 +136,29 @@ class DashboardStats
         $stmt->execute($params);
         return round((float) $stmt->fetchColumn(), 2);
     }
+
+    /**
+     * Interest received and charity payments (as positive amounts) per month for the last 12 months,
+     * oldest first. Months without entries are 0.
+     *
+     * @return array<int, array{start: string, accrued: float, paid: float}>
+     */
+    public static function interestByMonth(PDO $pdo, int $tenantId, string $today): array
+    {
+        $stmt = $pdo->prepare("SELECT YEAR(interest_date) AS y, MONTH(interest_date) AS m,
+                                      SUM(CASE WHEN amount > 0 THEN amount END) AS accrued,
+                                      SUM(CASE WHEN amount < 0 THEN -amount END) AS paid
+                                 FROM interest_tracker
+                                WHERE tenant_id = ? AND interest_date >= ? AND interest_date < ?
+                                GROUP BY YEAR(interest_date), MONTH(interest_date)");
+        $stmt->execute([$tenantId, DashboardData::monthStart($today, -11), DashboardData::monthStart($today, 1)]);
+        $rows = self::byMonth($stmt->fetchAll(PDO::FETCH_ASSOC));
+        $out = [];
+        for ($i = -11; $i <= 0; $i++) {
+            $start = DashboardData::monthStart($today, $i);
+            $row   = $rows[substr($start, 0, 7)] ?? [];
+            $out[] = ['start' => $start, 'accrued' => (float) ($row['accrued'] ?? 0), 'paid' => (float) ($row['paid'] ?? 0)];
+        }
+        return $out;
+    }
 }

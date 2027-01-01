@@ -11,6 +11,8 @@ use App\Helpers\BalanceHelper;
 use App\Helpers\Html;
 use App\Helpers\Flash;
 use App\Helpers\DashboardStats;
+use App\Helpers\InstallmentHelper;
+use App\Helpers\LendingHelper;
 
 Bootstrap::init();
 
@@ -99,14 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->execute([$tenant_id]);
         $snap_savings = (float)$stmt->fetchColumn(); // stored in AED
 
-        $stmt = $pdo->prepare("SELECT amount, currency FROM lending_tracker WHERE tenant_id = ? AND status IN ('Pending', 'Partially Paid')");
-        $stmt->execute([$tenant_id]);
-        $snap_lent = 0.0;
-        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-            $snap_lent += ($row['currency'] === 'INR')
-                ? (float)$row['amount'] * $inr_to_aed
-                : (float)$row['amount'];
-        }
+        $snap_lent = LendingHelper::totals($pdo, $tenant_id)['pending']; // what is still open after repayments (AED)
 
         $stmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM net_worth_items WHERE tenant_id = ? AND type = 'asset'");
         $stmt->execute([$tenant_id]);
@@ -115,7 +110,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM net_worth_items WHERE tenant_id = ? AND type = 'liability'");
         $stmt->execute([$tenant_id]);
         $snap_liabilities = (float)$stmt->fetchColumn()
-            + max(0.0, DashboardStats::interestBalance($pdo, (int) $tenant_id)); // interest still to dispose of (AED)
+            + max(0.0, DashboardStats::interestBalance($pdo, (int) $tenant_id)) // interest still to dispose of (AED)
+            + InstallmentHelper::remainingTotal($pdo, $tenant_id); // unpaid instalments (AED)
 
         // Savings-goal money already sits inside bank balances, so it is not added again
         $snap_total_assets = $snap_bank + $snap_lent + $snap_manual_assets;
@@ -149,14 +145,8 @@ $stmt->execute([$tenant_id]);
 $savings_goals_aed = (float)$stmt->fetchColumn();
 $savings_goals = ($base_currency === 'INR') ? $savings_goals_aed * $aed_to_inr : $savings_goals_aed;
 
-$stmt = $pdo->prepare("SELECT amount, currency FROM lending_tracker WHERE tenant_id = ? AND status IN ('Pending', 'Partially Paid')");
-$stmt->execute([$tenant_id]);
-$money_lent_aed = 0.0;
-foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
-    $money_lent_aed += ($row['currency'] === 'INR')
-        ? (float)$row['amount'] * $inr_to_aed
-        : (float)$row['amount'];
-}
+// Money lent: what is still open after repayments
+$money_lent_aed = LendingHelper::totals($pdo, $tenant_id)['pending'];
 $money_lent = ($base_currency === 'INR') ? $money_lent_aed * $aed_to_inr : $money_lent_aed;
 
 // Savings goals are already inside bank balances: shown as 'of which in goals', not added
@@ -179,8 +169,12 @@ $manual_liabilities_total = array_sum(array_column(iterator_to_array(new ArrayIt
 $interest_due_aed = max(0.0, DashboardStats::interestBalance($pdo, (int) $tenant_id));
 $interest_due = ($base_currency === 'INR') ? $interest_due_aed * $aed_to_inr : $interest_due_aed;
 
+// Everything still to pay on active instalment plans (0 until the loans migration is run)
+$installments_ready = InstallmentHelper::ready($pdo);
+$installments_due   = InstallmentHelper::remainingTotal($pdo, $tenant_id) * $fx;
+
 $total_assets      = $auto_total + $manual_assets_total;
-$total_liabilities = $manual_liabilities_total + $interest_due;
+$total_liabilities = $manual_liabilities_total + $interest_due + $installments_due;
 $net_worth         = $total_assets - $total_liabilities;
 
 // Trend data — latest 12 snapshots, oldest first
@@ -245,7 +239,7 @@ Layout::sidebar();
             </div>
             <h6 class="text-muted fw-bold text-uppercase small mb-2">Total Liabilities</h6>
             <h3 class="fw-bold text-danger mb-1"><?php echo Html::e($currency_label); ?> <span class="blur-sensitive"><?php echo number_format($total_liabilities, 2); ?></span></h3>
-            <div class="small text-muted">Manual entries</div>
+            <div class="small text-muted">Auto-tracked + manual</div>
         </div>
     </div>
     <div class="col-12 col-md-4">
@@ -289,7 +283,7 @@ Layout::sidebar();
                     <div>
                         <i class="fa-solid fa-hand-holding-dollar me-2 text-warning"></i>
                         <span class="fw-semibold">Money Lent Out</span>
-                        <div class="small text-muted">Pending repayments</div>
+                        <div class="small text-muted">Still to be repaid to you</div>
                     </div>
                     <span class="fw-bold text-warning blur-sensitive"><?php echo Html::e($currency_label); ?> <?php echo number_format($money_lent, 2); ?></span>
                 </li>
@@ -346,12 +340,12 @@ Layout::sidebar();
                                 <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
                                 <td class="text-end">
                                     <button class="btn btn-sm btn-outline-primary border-0"
-                                        data-onclick="openEditModal" data-args="<?php echo Html::args((int) $item['id'], $item['name'], 'asset', $item['category'], (float) $item['amount'], $item['notes'] ?? ''); ?>"
+                                        aria-label="<?php echo Html::e('Edit ' . $item['name']); ?>" data-onclick="openEditModal" data-args="<?php echo Html::args((int) $item['id'], $item['name'], 'asset', $item['category'], (float) $item['amount'], $item['notes'] ?? ''); ?>"
                                         data-bs-toggle="modal" data-bs-target="#itemModal">
                                         <i class="fa-solid fa-pencil"></i>
                                     </button>
                                     <button class="btn btn-sm btn-outline-danger border-0"
-                                        data-onclick="openDeleteConfirm" data-args="<?php echo Html::args((int) $item['id'], $item['name']); ?>"
+                                        aria-label="<?php echo Html::e('Delete ' . $item['name']); ?>" data-onclick="openDeleteConfirm" data-args="<?php echo Html::args((int) $item['id'], $item['name']); ?>"
                                         data-bs-toggle="modal" data-bs-target="#deleteModal">
                                         <i class="fa-solid fa-trash"></i>
                                     </button>
@@ -394,7 +388,23 @@ Layout::sidebar();
         </a>
     <?php endif; ?>
 
-    <?php if (empty($manual_liabilities)): ?>
+    <?php if ($installments_due > 0): ?>
+        <a href="installments.php" class="d-flex justify-content-between align-items-center p-3 mb-3 rounded-3 bg-danger-subtle text-decoration-none">
+            <span class="text-body"><i class="fa-solid fa-file-invoice-dollar text-danger me-2"></i><span class="fw-semibold">Instalments &amp; loans</span>
+                <span class="small text-muted ms-1">(auto, remaining on active plans)</span></span>
+            <span class="fw-bold text-danger blur-sensitive"><?php echo Html::e($currency_label); ?> <?php echo number_format($installments_due, 2); ?></span>
+        </a>
+    <?php endif; ?>
+    <?php if ($installments_ready): ?>
+        <p class="small text-muted">
+            <i class="fa-solid fa-circle-info me-1"></i>Loans added under <a href="installments.php">Instalments &amp; Loans</a> are counted automatically.
+            Don't also add the same loan here by hand, or it counts twice.
+        </p>
+    <?php endif; ?>
+
+    <?php if (empty($manual_liabilities) && $installments_due > 0): ?>
+        <p class="small text-muted mb-0">No manual liabilities.</p>
+    <?php elseif (empty($manual_liabilities)): ?>
         <div class="text-center py-4 text-muted">
             <i class="fa-solid fa-circle-check fa-2x opacity-25 mb-2 text-success"></i>
             <p class="small mb-0">No liabilities recorded. Great job!</p>
@@ -426,12 +436,12 @@ Layout::sidebar();
                         <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
                         <td class="text-end">
                             <button class="btn btn-sm btn-outline-primary border-0"
-                                data-onclick="openEditModal" data-args="<?php echo Html::args((int) $item['id'], $item['name'], 'liability', $item['category'], (float) $item['amount'], $item['notes'] ?? ''); ?>"
+                                aria-label="<?php echo Html::e('Edit ' . $item['name']); ?>" data-onclick="openEditModal" data-args="<?php echo Html::args((int) $item['id'], $item['name'], 'liability', $item['category'], (float) $item['amount'], $item['notes'] ?? ''); ?>"
                                 data-bs-toggle="modal" data-bs-target="#itemModal">
                                 <i class="fa-solid fa-pencil"></i>
                             </button>
                             <button class="btn btn-sm btn-outline-danger border-0"
-                                data-onclick="openDeleteConfirm" data-args="<?php echo Html::args((int) $item['id'], $item['name']); ?>"
+                                aria-label="<?php echo Html::e('Delete ' . $item['name']); ?>" data-onclick="openDeleteConfirm" data-args="<?php echo Html::args((int) $item['id'], $item['name']); ?>"
                                 data-bs-toggle="modal" data-bs-target="#deleteModal">
                                 <i class="fa-solid fa-trash"></i>
                             </button>
@@ -609,8 +619,6 @@ Layout::sidebar();
     </div>
 </div>
 
-<?php Layout::footer(); ?>
-
 <script nonce="<?php echo $GLOBALS['csp_nonce'] ?? ''; ?>">
 const ASSET_CATEGORIES      = ['Bank Account','Savings Goal','Investment','Gold & Silver','Property','Vehicle','Cash','Other'];
 const LIABILITY_CATEGORIES  = ['Credit Card','Loan','Mortgage','Other'];
@@ -668,3 +676,5 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 </script>
+
+<?php Layout::footer(); ?>

@@ -30,7 +30,7 @@ foreach (CardCycleHelper::cycles($pdo, $tenant_id) as $cy) {
         'statement' => $cy['last_statement_amount'],
         'paid'     => $cy['paid_since_statement'],
         'dueDate'  => $cy['last_statement_due_date'] ? date('d M Y', strtotime($cy['last_statement_due_date'])) : '',
-        'label'    => CardCycleHelper::dueLabel($cy['days_to_due']),
+        'label'    => CardCycleHelper::dueLabel($cy['days_to_due'], $cy['carried_over']),
         'status'   => $cy['status'],
     ];
 }
@@ -91,7 +91,7 @@ Layout::sidebar();
                                 </option>
                             <?php endforeach; ?>
                         </select>
-                        <div class="form-text text-muted x-small ps-1 mt-1">If selected, the payment will deduct balance from this checking/savings account.</div>
+                        <div class="form-text text-muted x-small ps-1 mt-1">If selected, the payment will deduct balance from this checking/savings account. You can undo a payment later from the card's details page.</div>
                     </div>
 
                     <!-- Amount -->
@@ -108,7 +108,7 @@ Layout::sidebar();
                     <div class="mb-4">
                         <label for="paymentDate" class="form-label fw-bold text-muted small">Payment Date <span class="text-danger">*</span></label>
                         <input type="date" name="payment_date" id="paymentDate" class="form-control rounded-pill px-3"
-                            value="<?php echo $default_date; ?>" required>
+                            value="<?php echo $default_date; ?>" max="<?php echo date('Y-m-d'); ?>" required>
                     </div>
 
                     <!-- Submit -->

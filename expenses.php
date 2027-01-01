@@ -8,6 +8,9 @@ Bootstrap::init();
 
 Layout::header();
 Layout::sidebar();
+?>
+<link rel="stylesheet" href="assets/css/income.css?v=<?php echo (int) @filemtime(__DIR__ . '/assets/css/income.css'); ?>">
+<?php
 
 $year = filter_input(INPUT_GET, 'year', FILTER_VALIDATE_INT, ['options' => ['min_range' => 2000, 'max_range' => 2100]]) ?: (int) date('Y');
 
@@ -64,9 +67,9 @@ $current_year = date('Y');
     </div>
     <div class="col-md-6 text-md-end mt-3 mt-md-0">
         <div class="btn-group shadow-sm">
-            <a href="?year=<?php echo $year - 1; ?>" class="btn btn-white border px-3"><i class="fa-solid fa-chevron-left"></i></a>
-            <button type="button" class="btn btn-white border fw-bold px-4 disabled" style="opacity: 1;"><?php echo $year; ?></button>
-            <a href="?year=<?php echo $year + 1; ?>" class="btn btn-white border px-3"><i class="fa-solid fa-chevron-right"></i></a>
+            <a href="?year=<?php echo max(2000, $year - 1); ?>" class="btn btn-white border px-3" aria-label="Previous year"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></a>
+            <span class="btn btn-white border fw-bold px-4 disabled" style="opacity: 1;"><?php echo $year; ?></span>
+            <a href="?year=<?php echo min(2100, $year + 1); ?>" class="btn btn-white border px-3" aria-label="Next year"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></a>
         </div>
     </div>
 </div>
@@ -79,7 +82,7 @@ $current_year = date('Y');
                 <i class="fa-solid fa-chart-area text-primary me-2"></i> <?php echo $year; ?> Spending Trend Line
             </h5>
             <div style="position: relative; height: 140px; width: 100%;">
-                <canvas id="expensesTrendChart"></canvas>
+                <canvas id="expensesTrendChart" role="img" aria-label="Line chart of spending per month in <?php echo $year; ?>. The same totals are listed by month below."></canvas>
             </div>
         </div>
     </div>
@@ -106,8 +109,8 @@ $current_year = date('Y');
         }
         ?>
         <div class="col-6 col-md-4 col-lg-3">
-            <a href="monthly_expenses.php?month=<?php echo $num; ?>&year=<?php echo $year; ?>" class="text-decoration-none text-dark">
-                <div class="p-4 h-100 d-flex flex-column justify-content-between text-center <?php echo $card_class; ?>" style="min-height: 180px;">
+            <a href="monthly_expenses.php?month=<?php echo $num; ?>&year=<?php echo $year; ?>" class="text-decoration-none text-body">
+                <div class="month-card p-4 h-100 d-flex flex-column justify-content-between text-center <?php echo $card_class; ?>" style="min-height: 180px;">
                     <div>
                         <div class="d-flex justify-content-between align-items-center mb-2">
                             <span class="small <?php echo $text_muted_class; ?> fw-bold uppercase tracking-wider"><?php echo $year; ?></span>
@@ -117,14 +120,14 @@ $current_year = date('Y');
                                 </span>
                             <?php endif; ?>
                         </div>
-                        <h4 class="fw-bold mb-1 <?php echo $is_current ? 'text-white' : 'text-dark'; ?>">
+                        <h4 class="fw-bold mb-1 <?php echo $is_current ? 'text-white' : 'text-body'; ?>">
                             <?php echo $name; ?>
                         </h4>
                     </div>
 
                     <div class="mt-4">
                         <?php if ($has_data): ?>
-                            <h3 class="fw-bold mb-0 <?php echo $is_current ? 'text-white' : 'text-primary'; ?>">
+                            <h3 class="month-card-amount fw-bold mb-0 <?php echo $is_current ? 'text-white' : 'text-primary'; ?>">
                                 <span class="small" style="font-size: 0.6em">AED</span>
                                 <span class="blur-sensitive"><?php echo number_format($total, 2); ?></span>
                             </h3>
