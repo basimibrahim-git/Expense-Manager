@@ -260,7 +260,7 @@ try {
                     </div>
 
                     <!-- Card Actions -->
-                    <div class="d-flex gap-2 justify-content-end pt-3 border-top">
+                    <div class="d-flex flex-wrap gap-2 justify-content-end pt-3 border-top">
                         <a href="view_card.php?id=<?php echo (int) $card['id']; ?>" class="btn btn-sm btn-outline-primary rounded-pill px-3" title="Details, billing cycle &amp; payment history">
                             <i class="fa-solid fa-eye"></i>
                         </a>

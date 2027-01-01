@@ -16,7 +16,7 @@
     --d-out: #d97706;
     --d-btn: #1e40af;
     --d-shadow: var(--shadow-soft);
-    max-width: 1140px;
+    max-width: none;
     color: var(--d-ink);
     line-height: 1.45;
 }

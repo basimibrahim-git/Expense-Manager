@@ -1220,7 +1220,7 @@ Layout::sidebar();
                             </div>
                         </div>
 
-                        <div class="mt-4 pt-3 border-top d-flex align-items-center justify-content-between">
+                        <div class="mt-4 pt-3 border-top d-flex flex-wrap gap-2 align-items-center justify-content-between">
                             <div>
                                 <span class="small text-muted d-block">Expenses</span>
                                 <span class="fw-bold text-danger text-nowrap blur-sensitive">AED <?php echo number_format($trip['total_expenses'], 2); ?></span>

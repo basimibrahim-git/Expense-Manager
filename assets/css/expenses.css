@@ -39,6 +39,13 @@
     }
 }
 
+/* Keep the fields of a row clear of its remove button */
+@media (min-width: 768px) {
+    .exp-add-form .expense-row {
+        padding-right: 3rem !important;
+    }
+}
+
 .exp-suggested {
     font-size: 0.72rem;
     color: var(--text-muted);

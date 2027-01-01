@@ -130,7 +130,7 @@ Layout::sidebar();
                                     <small class="text-white"><?php echo Html::e($bank['account_number'] ? '•••• ' . substr($bank['account_number'], -4) : ($bank['account_type'] ?: 'Current') . ' Account'); ?></small>
                                     <?php if (array_key_exists((int) $bank['id'], $lean_synced)): ?>
                                         <?php $synced_at = $lean_synced[(int) $bank['id']]; ?>
-                                        <div><a href="lean_accounts.php" class="badge rounded-pill bg-white bg-opacity-25 text-white text-decoration-none mt-1" title="Balance synced automatically through open banking">
+                                        <div><a href="lean_accounts.php" class="badge rounded-pill bg-white bg-opacity-25 text-white text-decoration-none text-wrap text-start mt-1" title="Balance synced automatically through open banking">
                                             <i class="fa-solid fa-rotate me-1"></i>Synced via Lean · <?php echo Html::e($synced_at ? date('d M, H:i', strtotime($synced_at)) : 'pending'); ?>
                                         </a></div>
                                     <?php endif; ?>

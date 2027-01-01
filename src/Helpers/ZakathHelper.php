@@ -447,9 +447,15 @@ class ZakathHelper
                 // IPv6 or a slow DNS lookup, which shows up as "HTTP 0" in the parallel request.
                 // Only from cron: in a page view the retries would block the user for 10+ seconds.
                 [$raw, $code, $retryError] = PHP_SAPI === 'cli' ? self::httpGetOnce($urls[$key]) : [null, $code, 'not retried in a page view'];
+                if ($raw === null && PHP_SAPI === 'cli') {
+                    sleep(3); // the price service is sometimes unreachable for a moment
+                    [$raw, $code, $retryError] = self::httpGetOnce($urls[$key]);
+                }
                 if ($raw === null) {
                     // Never log the URL: it may carry an API key.
                     $first = $errno ? curl_strerror($errno) : ($code ? "HTTP $code" : 'no response before the deadline');
+                    // Without the changing number, Error Logs groups repeated timeouts in one line
+                    $retryError = preg_replace('/ after \d+ (milliseconds|ms)\b/', '', $retryError);
                     error_log("ZakathHelper: metal price request '{$key}' failed ({$first}; retry: {$retryError})");
                     $out[$key] = null;
                     continue;
@@ -473,8 +479,8 @@ class ZakathHelper
         curl_setopt_array($ch, [
             CURLOPT_URL            => $url,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 5,
-            CURLOPT_TIMEOUT        => 10,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT        => 15,
             CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROTOCOLS      => CURLPROTO_HTTPS,

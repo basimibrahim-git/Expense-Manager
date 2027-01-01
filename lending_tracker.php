@@ -380,7 +380,7 @@ $summary = LendingHelper::totals($pdo, (int) $_SESSION['tenant_id']);
                             <?php endif; ?>
                         </div>
 
-                        <div class="d-flex gap-1">
+                        <div class="d-flex flex-wrap justify-content-end gap-1">
                             <?php if (($_SESSION['permission'] ?? 'edit') !== 'read_only'): ?>
                                 <?php if ($is_open && $repayments_ready): ?>
                                     <button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3 hover-lift" aria-label="Record repayment"

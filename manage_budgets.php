@@ -238,9 +238,9 @@ Layout::sidebar();
                             </p>
                         <?php endif; ?>
 
-                        <div class="mt-4 pt-3 border-top d-flex justify-content-between align-items-center">
+                        <div class="mt-4 pt-3 border-top d-flex flex-wrap gap-2 justify-content-between align-items-center">
                             <a href="budget.php" class="btn btn-light rounded-pill px-4 hover-lift">Cancel</a>
-                            <button type="submit" class="btn btn-primary rounded-pill px-5 fw-bold shadow-sm hover-lift">
+                            <button type="submit" class="btn btn-primary rounded-pill px-4 fw-bold shadow-sm hover-lift">
                                 Save Configuration <i class="fa-solid fa-floppy-disk ms-2"></i>
                             </button>
                         </div>

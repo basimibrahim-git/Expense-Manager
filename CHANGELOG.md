@@ -42,6 +42,9 @@ Notable changes to Expense Manager, newest first. The repository has no release 
 - The expense list, its filters and the Add Expense form are shorter on phones.
 - "Spent By" starts with the person who is signed in.
 - Privacy mode also hides amounts in charts and confirmation messages.
+- Pages use the full width of large screens.
+- Buttons stay inside their cards on tablets and small laptops.
+- Gold and silver prices: the daily job waits longer and tries once more. Card pages that keep refusing automatic visits are tried weekly instead of daily.
 - The archive script stops when it would lose data of a new column.
 
 ### Fixed

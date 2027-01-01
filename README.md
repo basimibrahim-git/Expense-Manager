@@ -9,7 +9,35 @@ Expense Manager is a self-hosted finance tracker for families. It records spendi
 
 It is written in plain PHP with MariaDB and Bootstrap 5. There is no build step, and there are no Composer or npm packages to install.
 
-**Contents:** [Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Upgrading](#upgrading) · [Configuration](#configuration) · [Scheduled jobs](#scheduled-jobs) · [Phone notifications](#phone-notifications) · [Open banking](#open-banking-lean) · [Zakath](#zakath) · [Balances and currencies](#balances-and-currencies) · [Roles](#roles-and-permissions) · [Security](#security) · [Backups](#backups-and-archiving) · [Project structure](#project-structure) · [Tests](#tests) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing) · [Licence](#licence)
+**Contents:** [Screenshots](#screenshots) · [Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Upgrading](#upgrading) · [Configuration](#configuration) · [Scheduled jobs](#scheduled-jobs) · [Phone notifications](#phone-notifications) · [Open banking](#open-banking-lean) · [Zakath](#zakath) · [Balances and currencies](#balances-and-currencies) · [Roles](#roles-and-permissions) · [Security](#security) · [Backups](#backups-and-archiving) · [Project structure](#project-structure) · [Tests](#tests) · [Troubleshooting](#troubleshooting) · [Contributing](#contributing) · [Licence](#licence)
+
+---
+
+## Screenshots
+
+All names and amounts are made up.
+
+![Dashboard with the amount that is safe to spend, upcoming payments and budgets](docs/screenshots/dashboard.png)
+
+| Dark mode | Expense list |
+|---|---|
+| ![Dashboard in dark mode](docs/screenshots/dashboard-dark.png) | ![Expense list of one month with filters and budgets](docs/screenshots/expenses.png) |
+
+| Cards | Loans and instalments |
+|---|---|
+| ![Cards with statement dates, amounts due and utilisation](docs/screenshots/cards.png) | ![Loan with paid, remaining and overdue instalments](docs/screenshots/installments.png) |
+
+| Family Split | Zakath |
+|---|---|
+| ![Who owes whom in the family](docs/screenshots/family-split.png) | ![Zakath due date, nisab and history](docs/screenshots/zakath.png) |
+
+On a phone:
+
+<p>
+  <img src="docs/screenshots/phone-dashboard.png" width="30%" alt="Dashboard on a phone">
+  <img src="docs/screenshots/phone-expenses.png" width="30%" alt="Expense list on a phone">
+  <img src="docs/screenshots/phone-add.png" width="30%" alt="Short form for adding an expense on a phone">
+</p>
 
 ---
 
@@ -363,6 +391,7 @@ For a backup you can restore, use `mysqldump` or your host's database backup, an
 | `admin/` | Root admin pages |
 | `assets/` | CSS, JavaScript and icons. `assets/js/app.js` connects buttons through `data-*` attributes, because the security policy blocks inline handlers |
 | `cron/` | The daily job and its parts in `cron/jobs/` |
+| `docs/screenshots/` | Pictures for this README. They are not needed on a server |
 | `includes/` | Header, sidebar and footer templates |
 | `install/` | Web installer |
 | `migrations/` | Database changes, by date |

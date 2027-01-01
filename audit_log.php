@@ -214,7 +214,7 @@ Layout::sidebar();
                        value="<?php echo htmlspecialchars($filter_keyword); ?>">
             </div>
             <!-- Buttons -->
-            <div class="col-12 col-md-2 d-flex gap-2">
+            <div class="col-12 col-md-2 d-flex flex-wrap gap-2">
                 <button type="submit" class="btn btn-primary btn-sm flex-grow-1">
                     <i class="fa-solid fa-filter me-1"></i> Filter
                 </button>

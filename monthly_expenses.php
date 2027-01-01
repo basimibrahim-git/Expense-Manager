@@ -261,7 +261,7 @@ if ($refunds_ready && !empty($expenses)) {
             </button>
         </div>
 
-        <div class="col-12 col-sm-6 col-md-2 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
+        <div class="col-12 col-sm-6 col-md-4 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
             <label for="filterCategory" class="small text-muted mb-1 fw-bold">Category</label>
             <select name="category" id="filterCategory" class="form-select" data-autosubmit>
                 <option value="">All Categories</option>
@@ -269,7 +269,7 @@ if ($refunds_ready && !empty($expenses)) {
             </select>
         </div>
 
-        <div class="col-12 col-sm-6 col-md-2 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
+        <div class="col-12 col-sm-6 col-md-4 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
             <label for="filterPayment" class="small text-muted mb-1 fw-bold">Payment Method</label>
             <select name="payment_method" id="filterPayment" class="form-select" data-autosubmit>
                 <option value="">All Methods</option>
@@ -278,7 +278,7 @@ if ($refunds_ready && !empty($expenses)) {
             </select>
         </div>
 
-        <div class="col-12 col-sm-6 col-md-2 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
+        <div class="col-12 col-sm-6 col-md-4 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
             <label for="filterCard" class="small text-muted mb-1 fw-bold">Credit Card</label>
             <select name="card_id" id="filterCard" class="form-select" data-autosubmit>
                 <option value="">All Cards</option>
@@ -290,17 +290,17 @@ if ($refunds_ready && !empty($expenses)) {
             </select>
         </div>
 
-        <div class="col-6 col-sm-3 col-md-2 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
+        <div class="col-6 col-sm-3 col-md-4 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
             <label for="filterStart" class="small text-muted mb-1 fw-bold">Start Date</label>
             <input type="date" name="start" id="filterStart" class="form-control" min="<?php echo $month_first; ?>" max="<?php echo $month_last; ?>" value="<?php echo htmlspecialchars($start_date ?? ''); ?>" data-autosubmit>
         </div>
 
-        <div class="col-6 col-sm-3 col-md-2 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
+        <div class="col-6 col-sm-3 col-md-4 exp-filter collapse<?php echo $filter_query ? ' show' : ''; ?>">
             <label for="filterEnd" class="small text-muted mb-1 fw-bold">End Date</label>
             <input type="date" name="end" id="filterEnd" class="form-control" min="<?php echo $month_first; ?>" max="<?php echo $month_last; ?>" value="<?php echo htmlspecialchars($end_date ?? ''); ?>" data-autosubmit>
         </div>
 
-        <div class="col-12 col-md-2 d-flex gap-2 justify-content-md-end">
+        <div class="col-12 col-md-4 d-flex gap-2 justify-content-md-end">
             <a href="print_report.php?<?php echo Html::e(http_build_query(['month' => $month, 'year' => $year] + $filter_query)); ?>" target="_blank" class="btn btn-outline-secondary flex-grow-1" title="Print Ledger" aria-label="Print ledger">
                 <i class="fa-solid fa-print"></i>
             </a>
